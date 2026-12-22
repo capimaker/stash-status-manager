@@ -1,0 +1,15 @@
+.vscode/**
+src/**
+test/**
+node_modules/**
+**/*.map
+**/*.vsix
+tsconfig.json
+package-lock.json
+CONTINUAR-EN-CASA.md
+images/publisher-logo.png
+images/logo-cr.svg
+images/logo-cm.png
+images/publisher-logo-cm.png
+images/screenshots/**
+.gitignore
