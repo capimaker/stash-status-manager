@@ -8,7 +8,7 @@ import { discoverRepositories } from './discovery';
 import { knownRepositories, onRepositoriesChanged } from './vscodeGit';
 import * as ops from './operations';
 import { fileScheme, fileUri } from './fileUri';
-import { Branches, Node as BranchItem } from './branches';
+import { Branches, Node as BranchItem, branchColors } from './branches';
 import { setTranslator } from './l10n';
 
 const exec = promisify(execFile);
@@ -482,7 +482,7 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand('stashStatus.refreshBranches', () => branches.refresh()),
     vscode.commands.registerCommand('stashStatus.switchBranch', (node?: BranchItem) => branches.switchTo(node)),
     vscode.commands.registerCommand('stashStatus.createBranch', (node?: BranchItem) => branches.createFrom(node)),
-    vscode.commands.registerCommand('stashStatus.pullBranch', (node?: BranchItem) => branches.pull(node)),
+    vscode.commands.registerCommand('stashStatus.pullBranch', (node?: BranchItem) => branches.update(node)),
     vscode.commands.registerCommand('stashStatus.copyBranch', (node?: BranchItem) => branches.copyName(node)),
     vscode.commands.registerCommand('stashStatus.copyCommit', (node?: BranchItem) => branches.copyName(node)),
     vscode.commands.registerCommand('stashStatus.compareWithCurrent', (node?: BranchItem) => branches.compareWithCurrent(node)),
@@ -495,7 +495,10 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand('stashStatus.revertCommit', (node?: BranchItem) => branches.revert(node)),
     vscode.commands.registerCommand('stashStatus.rebaseOntoUpstream', (node?: BranchItem) => branches.rebaseOntoUpstream(node)),
     vscode.commands.registerCommand('stashStatus.changeUpstream', (node?: BranchItem) => branches.changeUpstream(node)),
-    vscode.commands.registerCommand('stashStatus.fetchBranch', () => branches.fetch()),
+    vscode.commands.registerCommand('stashStatus.publishBranch', (node?: BranchItem) => branches.push(node)),
+    vscode.commands.registerCommand('stashStatus.undoCommit', (node?: BranchItem) => branches.undoCommit(node)),
+    vscode.commands.registerCommand('stashStatus.openCommit', (node?: BranchItem) => branches.openCommit(node)),
+    vscode.commands.registerCommand('stashStatus.updateBranch', (node?: BranchItem) => branches.update(node)),
     vscode.commands.registerCommand('stashStatus.mergeFrom', (node?: BranchItem) => branches.mergeFrom(node)),
     vscode.commands.registerCommand('stashStatus.rebaseFrom', (node?: BranchItem) => branches.rebaseFrom(node)),
     vscode.commands.registerCommand('stashStatus.mergeBranch', (node?: BranchItem) => branches.merge(node)),
@@ -514,6 +517,7 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.workspace.onDidGrantWorkspaceTrust(() => branches.refresh()));
   context.subscriptions.push(manager, view,
     vscode.window.registerFileDecorationProvider(manager),
+    vscode.window.registerFileDecorationProvider(branchColors),
     vscode.workspace.registerTextDocumentContentProvider(patchScheme, manager),
     vscode.commands.registerCommand('stashStatus.refresh', () => manager.refresh()),
     vscode.commands.registerCommand('stashStatus.search', () => manager.search()),

@@ -10,17 +10,18 @@ const limit = 30;
 
 /** "auto" shows the local branches, "all" adds the remote ones, a list shows exactly those refs. */
 type Filter = 'auto' | 'all' | string[];
-export type BranchNode = { kind: 'branch'; repo: string; branch: ops.Branch };
+export type BranchNode = { kind: 'branch'; repo: string; branch: ops.Branch; label?: string; toPublish?: boolean };
+type FolderNode = { kind: 'folder'; repo: string; prefix: string; label: string; branches: BranchNode[] };
 type RepoNode = { kind: 'repo'; path: string };
 type IncomingNode = { kind: 'incoming'; parent: BranchNode };
-type CommitNode = { kind: 'commit'; parent: BranchNode; commit: ops.Commit; place: 'history' | 'unpushed' | 'incoming' | 'onlyOther' | 'onlyBase' };
+type CommitNode = { kind: 'commit'; parent: BranchNode; commit: ops.Commit; place: 'history' | 'unpushed' | 'incoming' | 'onlyOther' | 'onlyBase'; last?: boolean };
 /** A file changed between two commits; `key` tells apart the places where it can be listed. */
 type FileNode = { kind: 'commitFile'; repo: string; from: string; to: string; label: string; key: unknown[]; file: ops.StashFile };
 type Comparison = { repo: string; base: ops.Branch; other: ops.Branch };
 type ComparisonNode = { kind: 'comparison'; comparison: Comparison };
 type ProgressNode = { kind: 'progress'; repo: string; operation: ops.InProgress };
 type CompareGroup = { kind: 'group'; comparison: Comparison; group: 'onlyOther' | 'onlyBase' | 'files' };
-export type Node = RepoNode | BranchNode | IncomingNode | CommitNode | FileNode | ComparisonNode | CompareGroup | ProgressNode;
+export type Node = RepoNode | BranchNode | FolderNode | IncomingNode | CommitNode | FileNode | ComparisonNode | CompareGroup | ProgressNode;
 
 export class Branches implements vscode.TreeDataProvider<Node>, vscode.Disposable {
   private readonly changed = new vscode.EventEmitter<Node | undefined>();
@@ -59,6 +60,7 @@ export class Branches implements vscode.TreeDataProvider<Node>, vscode.Disposabl
       if (node.kind === 'comparison') return (['onlyOther', 'onlyBase', 'files'] as const).map(group => ({ kind: 'group', comparison: node.comparison, group }));
       if (node.kind === 'group') return await this.comparisonContent(node);
       if (node.kind === 'repo') return await this.branchesOf(node.path);
+      if (node.kind === 'folder') return this.inFolders(node.repo, node.branches, node.prefix);
       if (node.kind === 'branch') return await this.historyOf(node);
       if (node.kind === 'incoming') {
         const { branch, repo } = node.parent;
@@ -78,11 +80,22 @@ export class Branches implements vscode.TreeDataProvider<Node>, vscode.Disposabl
     }
   }
 
-  private async branchesOf(repo: string): Promise<BranchNode[]> {
+  private async branchesOf(repo: string): Promise<Node[]> {
     const filter = this.filter();
     const branches = await ops.listBranches(repo);
     const shown = branches.filter(b => filter === 'all' || (filter === 'auto' ? !b.remote : b.current || filter.includes(b.ref)));
-    return shown.map(branch => ({ kind: 'branch', repo, branch }));
+    const hasRemote = (await ops.listRemotes(repo)).length > 0;
+    const list: BranchNode[] = shown.map(branch => ({
+      kind: 'branch', repo, branch,
+      toPublish: hasRemote && !branch.remote && !branch.gone && !branch.upstream
+    }));
+    return this.inFolders(repo, list);
+  }
+
+  private inFolders(repo: string, list: BranchNode[], prefix = ''): Node[] {
+    return ops.groupByFolder(list, node => node.branch.name, prefix).map(entry => 'item' in entry
+      ? { ...entry.item, label: entry.label }
+      : { kind: 'folder', repo, prefix: entry.folder, label: entry.label, branches: entry.items });
   }
 
   /** Forgets the comparison when one of its branches no longer exists. */
@@ -113,7 +126,7 @@ export class Branches implements vscode.TreeDataProvider<Node>, vscode.Disposabl
   private async historyOf(node: BranchNode): Promise<Node[]> {
     const { repo, branch } = node;
     const unpushed = new Set<string>(branch.ahead ? (await ops.listCommits(repo, `${branch.name}@{upstream}..${branch.ref}`, limit)).map(c => c.hash) : []);
-    const commits: Node[] = (await ops.listCommits(repo, branch.ref, limit)).map(commit => ({ kind: 'commit', parent: node, commit, place: unpushed.has(commit.hash) ? 'unpushed' : 'history' }));
+    const commits: Node[] = (await ops.listCommits(repo, branch.ref, limit)).map((commit, i) => ({ kind: 'commit', parent: node, commit, place: unpushed.has(commit.hash) ? 'unpushed' : 'history', last: branch.current && i === 0 }));
     return branch.behind ? [{ kind: 'incoming', parent: node }, ...commits] : commits;
   }
 
@@ -153,18 +166,33 @@ export class Branches implements vscode.TreeDataProvider<Node>, vscode.Disposabl
       item.iconPath = new vscode.ThemeIcon('repo');
       return item;
     }
+    if (node.kind === 'folder') {
+      const { branches } = node;
+      const state = vscode.TreeItemCollapsibleState;
+      const item = new vscode.TreeItem(node.label, branches.some(b => b.branch.current) ? state.Expanded : state.Collapsed);
+      item.id = JSON.stringify([node.repo, 'folder', node.prefix]);
+      item.description = String(branches.length);
+      item.iconPath = new vscode.ThemeIcon('folder');
+      // A closed folder must not hide that something inside needs a pull.
+      item.resourceUri = branchUri(node.prefix, branches.some(b => !b.branch.remote && b.branch.behind) ? 'behind' : undefined);
+      item.contextValue = 'folder';
+      return item;
+    }
     if (node.kind === 'branch') {
       const { branch } = node;
-      const item = new vscode.TreeItem(branch.name, vscode.TreeItemCollapsibleState.Collapsed);
+      const item = new vscode.TreeItem(node.label || branch.name, vscode.TreeItemCollapsibleState.Collapsed);
       item.id = JSON.stringify([node.repo, branch.ref]);
       const counts = [branch.ahead ? `↑${branch.ahead}` : '', branch.behind ? `↓${branch.behind}` : ''].filter(Boolean).join(' ');
       const state = branch.remote ? '' : branch.gone ? t('remote branch deleted') : !branch.upstream ? t('not published') : counts || t('up to date');
       item.description = [state, branch.age].filter(Boolean).join(' · ');
       item.tooltip = [branch.name, branch.current ? t('Current branch') : '', branch.upstream ? `⇄ ${branch.upstream}` : '', branch.ahead ? t('{0} commit(s) to push', branch.ahead) : '', branch.behind ? t('{0} commit(s) to pull', branch.behind) : ''].filter(Boolean).join('\n');
       item.iconPath = branch.current ? new vscode.ThemeIcon('check', new vscode.ThemeColor('gitDecoration.addedResourceForeground')) : new vscode.ThemeIcon(branch.remote ? 'cloud' : 'git-branch');
+      item.resourceUri = branchUri(branch.name, branchState(branch));
       // The menu shows each action according to these words.
       item.contextValue = ['branch', branch.current ? 'current' : 'other', branch.remote ? 'remote' : 'local',
-        branch.remote || (branch.upstream && !branch.gone) ? 'published' : '', branch.current && branch.behind ? 'behind' : ''].filter(Boolean).join(' ');
+        branch.remote || (branch.upstream && !branch.gone) ? 'published' : '', !branch.remote && branch.behind ? 'behind' : '',
+        // With commits on both sides the remote would reject a push.
+        !branch.remote && branch.ahead && !branch.behind ? 'push' : '', node.toPublish ? 'publish' : ''].filter(Boolean).join(' ');
       return item;
     }
     if (node.kind === 'incoming') {
@@ -180,7 +208,10 @@ export class Branches implements vscode.TreeDataProvider<Node>, vscode.Disposabl
       item.description = `${commit.author} · ${commit.age}`;
       item.tooltip = `${commit.subject}\n${commit.author} · ${commit.age}\n${commit.hash}${place === 'unpushed' ? `\n${t('Only on this computer, not pushed')}` : ''}`;
       item.iconPath = place === 'unpushed' ? new vscode.ThemeIcon('arrow-up', new vscode.ThemeColor('charts.purple')) : new vscode.ThemeIcon('git-commit');
-      item.contextValue = 'commit';
+      const { branch } = parent;
+      const tracked = !!branch.upstream && !branch.gone && branch.remoteName !== '.';
+      const onRemote = branch.remote || place === 'incoming' || (tracked && (place === 'history' || (place !== 'unpushed' && !branch.ahead)));
+      item.contextValue = ['commit', node.last && commit.parent && !commit.merge ? 'last' : '', onRemote ? 'web' : ''].filter(Boolean).join(' ');
       return item;
     }
     const { file, repo, from, to } = node;
@@ -240,6 +271,22 @@ export class Branches implements vscode.TreeDataProvider<Node>, vscode.Disposabl
     });
   }
 
+  /** Gets what the remote has for one branch, without switching to it. */
+  async update(node: Node | undefined) {
+    if (node?.kind !== 'branch') return;
+    const { repo, branch } = node;
+    await this.operate(t('Could not update the branch'), async () => {
+      const remote = branch.remote ? (await ops.listRemotes(repo)).find(r => branch.name.startsWith(r + '/')) : branch.remoteName;
+      // "." means the branch follows another local one, so there is nothing to download.
+      if (remote && remote !== '.' && !await fetchWithVsCode(repo, remote)) await ops.fetchRemote(repo, remote);
+      if (branch.remote) { void vscode.window.showInformationMessage(t('"{0}" is up to date.', branch.name)); return; }
+      const result = await ops.fastForward(repo, branch.name);
+      if (result === 'diverged') void vscode.window.showWarningMessage(t('"{0}" has its own commits and the remote has others, so it was left as it is. Switch to it and use merge or rebase.', branch.name));
+      else if (result === 'gone') void vscode.window.showInformationMessage(t('"{0}" has no branch on the remote to update from.', branch.name));
+      else void vscode.window.showInformationMessage(result === 'updated' ? t('"{0}" updated.', branch.name) : t('"{0}" is up to date.', branch.name));
+    });
+  }
+
   async switchTo(node: Node | undefined) {
     if (node?.kind !== 'branch') return;
     await this.operate(t('Could not switch branches'), () => ops.switchBranch(node.repo, node.branch));
@@ -260,11 +307,6 @@ export class Branches implements vscode.TreeDataProvider<Node>, vscode.Disposabl
     });
     if (!name) return;
     await this.operate(t('Could not create the branch'), () => ops.createBranch(from.repo, name, from.ref));
-  }
-
-  async pull(node: Node | undefined) {
-    if (node?.kind !== 'branch' || !node.branch.current) return;
-    await this.operate(t('Could not pull'), () => ops.pullCurrent(node.repo));
   }
 
   async compareWithCurrent(node: Node | undefined) {
@@ -320,7 +362,7 @@ export class Branches implements vscode.TreeDataProvider<Node>, vscode.Disposabl
       if (!current) return;
       const count = await ops.countCommits(repo, `${current.ref}..${branch.ref}`);
       if (!count) { void vscode.window.showInformationMessage(t('"{0}" already has everything in "{1}".', current.name, branch.name)); return; }
-      if (!await confirm(t('Merge "{0}" into "{1}"?', branch.name, current.name), t('{0} commit(s) will be added to "{1}". If there are conflicts you can cancel and go back.', count, current.name), t('Merge'))) return;
+      if (!await confirm(t('Merge: bring "{0}" into "{1}"?', branch.name, current.name), t('{0} commit(s) will be added to "{1}". If there are conflicts you can cancel and go back.', count, current.name), t('Merge'))) return;
       this.report(await ops.mergeBranch(repo, branch.ref), t('Merged "{0}" into "{1}".', branch.name, current.name));
     });
   }
@@ -336,11 +378,11 @@ export class Branches implements vscode.TreeDataProvider<Node>, vscode.Disposabl
   }
 
   async mergeFrom(node: Node | undefined) {
-    await this.merge(await this.pickOther(node, current => t('Merge into "{0}" the branch…', current)));
+    await this.merge(await this.pickOther(node, current => t('Bring into "{0}" the branch…', current)));
   }
 
   async rebaseFrom(node: Node | undefined) {
-    await this.rebase(await this.pickOther(node, current => t('Rebase "{0}" onto the branch…', current)));
+    await this.rebase(await this.pickOther(node, current => t('Move "{0}" on top of the branch…', current)));
   }
 
   async rebase(node: Node | undefined) {
@@ -353,7 +395,7 @@ export class Branches implements vscode.TreeDataProvider<Node>, vscode.Disposabl
       // Commits the upstream already has are rewritten too, and publishing them again needs a forced push.
       const published = current.upstream && !current.gone ? moved - await ops.countUnpushed(repo, branch.ref, current.ref, current.upstream) : 0;
       const warning = published > 0 ? `\n\n${t('Warning: commits of this branch are already pushed. After rebasing, publishing them needs a forced push, which this extension never does.')}` : '';
-      if (!await confirm(t('Rebase "{0}" onto "{1}"?', current.name, branch.name), t('The {0} commit(s) of "{1}" are written again on top of "{2}". If there are conflicts you can cancel and go back.', moved, current.name, branch.name) + warning, t('Rebase'))) return;
+      if (!await confirm(t('Rebase: move "{0}" on top of "{1}"?', current.name, branch.name), t('The {0} commit(s) of "{1}" are written again on top of "{2}". If there are conflicts you can cancel and go back.', moved, current.name, branch.name) + warning, t('Rebase'))) return;
       this.report(await ops.rebaseOnto(repo, branch.ref), t('Rebased "{0}" onto "{1}".', current.name, branch.name));
     });
   }
@@ -437,19 +479,20 @@ export class Branches implements vscode.TreeDataProvider<Node>, vscode.Disposabl
     await vscode.commands.executeCommand('vscode.diff', before, after, t('{0} ({1} ↔ current)', path.posix.basename(file.path), branch.name), { preview: true });
   }
 
-  private async openWeb(node: Node | undefined, page: 'branch' | 'pullRequest') {
-    if (node?.kind !== 'branch') return;
-    const { repo, branch } = node;
+  private async openWeb(node: Node | undefined, page: 'branch' | 'pullRequest' | 'commit') {
+    if (node?.kind !== 'branch' && node?.kind !== 'commit') return;
+    const { repo, branch } = node.kind === 'commit' ? node.parent : node;
     try {
       const remote = branch.remote ? (await ops.listRemotes(repo)).find(r => branch.name.startsWith(r + '/')) : branch.remoteName;
       if (!remote) return;
       const name = branch.remote ? branch.name.slice(remote.length + 1) : (branch.remoteRef || '').replace(/^refs\/heads\//, '');
-      const pages = ops.webPages(await ops.remoteUrl(repo, remote), name);
+      const pages = ops.webPages(await ops.remoteUrl(repo, remote), name, node.kind === 'commit' ? node.commit.hash : '');
       if (!pages) { void vscode.window.showInformationMessage(t('Only GitHub and GitLab pages can be opened.')); return; }
       await vscode.env.openExternal(vscode.Uri.parse(pages[page], true));
     } catch (error) { void vscode.window.showErrorMessage(t('Could not open the page: {0}', message(error))); }
   }
   openOnRemote(node: Node | undefined) { return this.openWeb(node, 'branch'); }
+  openCommit(node: Node | undefined) { return this.openWeb(node, 'commit'); }
   createPullRequest(node: Node | undefined) { return this.openWeb(node, 'pullRequest'); }
 
   async createTag(node: Node | undefined) {
@@ -489,6 +532,26 @@ export class Branches implements vscode.TreeDataProvider<Node>, vscode.Disposabl
       void vscode.window.showInformationMessage(text, t('Undo')).then(choice => {
         if (choice) void this.operate(t('Could not undo the reset'), async () => {
           if (!await ops.undoReset(repo, current.ref, target, done.previous, mode)) void vscode.window.showWarningMessage(t('The branch has moved since the reset, so it was left as it is. It was at {0}.', done.previous.slice(0, 8)));
+        });
+      });
+    });
+  }
+
+  /** Takes the last commit out of the current branch and leaves its changes staged. */
+  async undoCommit(node: Node | undefined) {
+    if (node?.kind !== 'commit' || !node.last || !node.commit.parent) return;
+    const { commit, parent: { repo, branch }, place } = node;
+    const target = node.commit.parent;
+    await this.operate(t('Could not undo the commit'), async () => {
+      if (await ops.inProgress(repo)) { void vscode.window.showWarningMessage(t('Finish or cancel the operation in progress first.')); return; }
+      const current = (await ops.listBranches(repo)).find(b => b.current);
+      if (current?.ref !== branch.ref || await ops.headCommit(repo) !== commit.hash) { void vscode.window.showWarningMessage(t('This is no longer the last commit of the current branch.')); return; }
+      const pushed = place === 'history' && branch.upstream && !branch.gone;
+      if (pushed && !await confirm(t('Undo "{0}", which is already pushed?', commit.subject), t('It stays on the remote. To undo it for everyone, use Revert instead.'), t('Undo commit'))) return;
+      const done = await ops.reset(repo, target, 'soft', '');
+      void vscode.window.showInformationMessage(t('Commit undone. Its changes are staged.'), t('Restore commit')).then(choice => {
+        if (choice) void this.operate(t('Could not restore the commit'), async () => {
+          if (!await ops.undoReset(repo, branch.ref, target, done.previous, 'soft')) void vscode.window.showWarningMessage(t('The branch has moved since the reset, so it was left as it is. It was at {0}.', done.previous.slice(0, 8)));
         });
       });
     });
@@ -553,4 +616,26 @@ export class Branches implements vscode.TreeDataProvider<Node>, vscode.Disposabl
 async function confirm(question: string, detail: string, action: string): Promise<boolean> {
   return await vscode.window.showWarningMessage(question, { modal: true, detail }, action) === action;
 }
+/** The state travels in the address, so a branch that changes state gets a new color by itself. */
+const branchScheme = 'stash-status-branch';
+type BranchState = 'behind' | 'ahead' | 'diverged' | 'gone';
+const stateColor: Record<BranchState, string> = { behind: 'charts.orange', ahead: 'charts.green', diverged: 'charts.yellow', gone: 'charts.red' };
+
+function branchUri(name: string, state: BranchState | undefined): vscode.Uri {
+  return vscode.Uri.from({ scheme: branchScheme, path: '/' + name, query: state || '' });
+}
+
+function branchState(branch: ops.Branch): BranchState | undefined {
+  if (branch.remote) return;
+  if (branch.gone) return 'gone';
+  return branch.ahead && branch.behind ? 'diverged' : branch.behind ? 'behind' : branch.ahead ? 'ahead' : undefined;
+}
+
+export const branchColors: vscode.FileDecorationProvider = {
+  provideFileDecoration(uri) {
+    const color = uri.scheme === branchScheme && stateColor[uri.query as BranchState];
+    return color ? { color: new vscode.ThemeColor(color) } : undefined;
+  }
+};
+
 function message(error: unknown): string { return error instanceof Error ? error.message : String(error); }

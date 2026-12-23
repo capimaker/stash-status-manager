@@ -35,14 +35,16 @@ Every Git repository found inside the folders you have open, plus any other repo
 A second section in Source Control, **Branches**, so you can look at branches and stashes at the same time.
 
 - Each branch shows what is left to push or pull. Open it to see its latest commits and the files of each one.
+- After a fetch, the color of a branch tells what it needs: **orange** has commits to pull, **green** has commits to push, **yellow** has both, and **red** lost its branch on the remote. The button next to it changes with the state: fetch, pull, push or publish.
+- Branches such as `feature/login` and `feature/payments` are grouped in a `feature` folder.
 - The filter button chooses what is listed: your local branches (the default), **All**, or the ones you mark.
 - **Compare** a branch with the current one, or with any other, to see the commits only each one has and the files that changed. Comparing changes nothing in your repository.
 - **Fetch From All Remotes** downloads what is new without touching your files.
-- On a branch you can switch to it, start a new branch or a tag from it, pull it when it is behind, rename it, or push or publish it. Right-click for everything.
+- On a branch you can switch to it, start a new branch or a tag from it, pull it from the remote without switching to it (it only moves forward), rename it, or push or publish it. Right-click for everything: the actions are grouped into Sync, Merge, Rebase and Reset, Compare and More.
 - **Merge** another branch into yours, or **rebase** yours onto it. Both ask first, need your changes committed or stashed, and if they stop on conflicts a row at the top lets you continue or cancel.
 - **Delete** removes only your local branch. If it holds commits that are nowhere else you are asked twice, and you can undo from the notification.
 - **Reset** (soft, mixed or hard) asks first and can be undone from the notification. A hard reset stashes your uncommitted changes before moving.
-- On a commit: **revert** it, **cherry-pick** it, reset to it, or start a branch or tag there.
+- On a commit: **undo** it if it is the last one (its changes stay staged), copy its hash, open it on GitHub or GitLab, **revert** it, **cherry-pick** it, reset to it, or start a branch or tag there.
 - Pull only moves forward, and push is never forced.
 - **Compare** with the upstream or with your current files, and open the branch or a new pull request on GitHub or GitLab.
 

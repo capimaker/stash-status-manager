@@ -289,7 +289,23 @@ export async function createBranch(repo: string, name: string, from: string): Pr
 }
 
 /** Never merges: it only moves the current branch forward. */
-export async function pullCurrent(repo: string): Promise<void> { await write(repo, ['pull', '--ff-only']); }
+export async function fetchRemote(repo: string, remote: string): Promise<void> { await write(repo, ['fetch', remote]); }
+
+/**
+ * Brings a local branch up to its upstream without switching to it. Only moves forward:
+ * a branch with its own commits is left alone. The remote has to be fetched before.
+ */
+export async function fastForward(repo: string, name: string): Promise<'updated' | 'same' | 'diverged' | 'gone'> {
+  const branch = (await listBranches(repo)).find(b => !b.remote && b.name === name);
+  if (!branch?.upstream || branch.gone) return 'gone';
+  if (!branch.behind) return 'same';
+  if (branch.ahead) return 'diverged';
+  const upstream = (await read(repo, ['rev-parse', '--symbolic-full-name', `${name}@{upstream}`])).trim();
+  if (branch.current) await write(repo, ['merge', '--ff-only', upstream]);
+  // A local fetch refuses to rewind, and to move a branch that another worktree has checked out.
+  else await write(repo, ['fetch', '.', `${upstream}:${branch.ref}`]);
+  return 'updated';
+}
 
 export async function fetchAll(repo: string): Promise<void> { await write(repo, ['fetch', '--all']); }
 
@@ -370,16 +386,16 @@ export async function workingChanges(repo: string, ref: string): Promise<StashFi
   return parseNameStatus(await read(repo, ['diff', '-M', '--name-status', '-z', ref, '--']));
 }
 
-/** The web pages of a branch, for the services whose addresses are known. */
-export function webPages(url: string, branch: string): { branch: string; pullRequest: string } | undefined {
+/** The web pages of a branch and of one of its commits, for the services whose addresses are known. */
+export function webPages(url: string, branch: string, commit = ''): { branch: string; pullRequest: string; commit: string } | undefined {
   const found = /^(?:git@|ssh:\/\/git@|https?:\/\/(?:[^@/]+@)?)(github\.com|gitlab\.com)[:/](.+?)(?:\.git)?\/?$/.exec(url);
   if (!found) return;
   const [, host, slug] = found;
   const name = branch.split('/').map(encodeURIComponent).join('/');
   const base = `https://${host}/${slug}`;
   return host === 'github.com'
-    ? { branch: `${base}/tree/${name}`, pullRequest: `${base}/compare/${name}?expand=1` }
-    : { branch: `${base}/-/tree/${name}`, pullRequest: `${base}/-/merge_requests/new?merge_request%5Bsource_branch%5D=${encodeURIComponent(branch)}` };
+    ? { branch: `${base}/tree/${name}`, pullRequest: `${base}/compare/${name}?expand=1`, commit: `${base}/commit/${commit}` }
+    : { branch: `${base}/-/tree/${name}`, pullRequest: `${base}/-/merge_requests/new?merge_request%5Bsource_branch%5D=${encodeURIComponent(branch)}`, commit: `${base}/-/commit/${commit}` };
 }
 
 /** Commits of `head` that are in neither `base` nor the upstream. */
@@ -429,3 +445,29 @@ export async function setUpstream(repo: string, branch: string, upstream: string
 }
 
 export async function resolveCommit(repo: string, ref: string): Promise<string> { return (await read(repo, ['rev-parse', '--verify', `${ref}^{commit}`])).trim(); }
+
+export type Grouped<T> = { item: T; label: string } | { folder: string; label: string; items: T[] };
+
+/** Groups names like "feature/login" by their folders. One branch alone does not get a folder. */
+export function groupByFolder<T>(items: T[], name: (item: T) => string, prefix = ''): Grouped<T>[] {
+  const result: Grouped<T>[] = [];
+  const done = new Set<string>();
+  for (const item of items) {
+    const rest = name(item).slice(prefix.length);
+    const slash = rest.indexOf('/');
+    let folder = slash < 0 ? '' : prefix + rest.slice(0, slash + 1);
+    if (folder && done.has(folder)) continue;
+    const inside = folder ? items.filter(i => name(i).startsWith(folder)) : [];
+    if (inside.length < 2) { result.push({ item, label: rest }); continue; }
+    done.add(folder);
+    // Folders that only hold another folder are shown as one.
+    for (;;) {
+      const next = name(inside[0]).indexOf('/', folder.length);
+      const deeper = next < 0 ? '' : name(inside[0]).slice(0, next + 1);
+      if (!deeper || !inside.every(i => name(i).startsWith(deeper))) break;
+      folder = deeper;
+    }
+    result.push({ folder, label: folder.slice(prefix.length, -1), items: inside });
+  }
+  return result;
+}

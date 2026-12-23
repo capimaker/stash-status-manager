@@ -28,7 +28,7 @@ test('branches: list, commits, files, switch, create, fetch and fast-forward pul
     assert.deepEqual(commits.map(c => c.subject), ['local only', 'first']);
     assert.deepEqual(await ops.commitFiles(dir, commits[0]), [{ status: 'A', path: 'c.txt' }]);
     assert.deepEqual(await ops.commitFiles(dir, commits[1]), [{ status: 'A', path: 'a.txt' }]);
-    await assert.rejects(ops.pullCurrent(dir));
+    assert.equal(await ops.fastForward(dir, 'main'), 'diverged');
     await ops.switchBranch(dir, await branch('origin/shared'));
     assert.equal(run(dir, 'branch', '--show-current'), 'shared');
     await ops.switchBranch(dir, await branch('origin/shared'));
@@ -39,7 +39,7 @@ test('branches: list, commits, files, switch, create, fetch and fast-forward pul
     await ops.switchBranch(dir, await branch('shared'));
     commit(other, 'd.txt', 'more'); run(other, 'push', '-q', 'origin', 'main:shared');
     await ops.fetchAll(dir);
-    await ops.pullCurrent(dir);
+    assert.equal(await ops.fastForward(dir, 'shared'), 'updated');
     assert.equal((await branch('shared')).behind, 0);
     fs.writeFileSync(path.join(dir, 'd.txt'), 'unsaved work\n');
     await assert.rejects(ops.switchBranch(dir, await branch('main')));
@@ -156,4 +156,36 @@ test('reset keeps uncommitted work, can be undone, and commits can be reverted a
     await ops.abortOperation(dir, 'cherry-pick');
     assert.equal(await ops.inProgress(dir), undefined);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a branch is brought up to its upstream without switching, and only forward', async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'stash-update-test-')));
+  const remote = path.join(root, 'remote.git'), dir = path.join(root, 'work');
+  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const commit = text => { git('commit', '-q', '--allow-empty', '-m', text); return git('rev-parse', 'HEAD'); };
+  try {
+    execFileSync('git', ['init', '-q', '--bare', remote]); execFileSync('git', ['init', '-q', '-b', 'main', dir]);
+    git('config', 'user.name', 'T'); git('config', 'user.email', 't@t'); git('remote', 'add', 'origin', remote);
+    const first = commit('one'), second = commit('two');
+    git('push', '-qu', 'origin', 'main'); git('reset', '-q', '--hard', first); git('switch', '-qc', 'work');
+    await ops.fetchRemote(dir, 'origin');
+    assert.equal(await ops.fastForward(dir, 'main'), 'updated');
+    assert.equal(git('rev-parse', 'main'), second);
+    assert.equal(git('branch', '--show-current'), 'work');
+    assert.equal(await ops.fastForward(dir, 'main'), 'same');
+    assert.equal(await ops.fastForward(dir, 'work'), 'gone');
+    git('switch', '-q', 'main'); git('reset', '-q', '--hard', first);
+    assert.equal(await ops.fastForward(dir, 'main'), 'updated');
+    git('reset', '-q', '--hard', first); const own = commit('mine'); git('switch', '-q', 'work');
+    assert.equal(await ops.fastForward(dir, 'main'), 'diverged');
+    assert.equal(git('rev-parse', 'main'), own);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('branches are grouped in folders and commits have a web page', () => {
+  const show = (names, prefix) => ops.groupByFolder(names, n => n, prefix).map(e => 'item' in e ? e.label : [e.folder, e.label, e.items.length]);
+  assert.deepEqual(show(['main', 'feature/a', 'fix/x', 'feature/b/c']), ['main', ['feature/', 'feature', 2], 'fix/x']);
+  assert.deepEqual(show(['feature/a', 'feature/b/c'], 'feature/'), ['a', 'b/c']);
+  assert.deepEqual(show(['team/web/a', 'team/web/b']), [['team/web/', 'team/web', 2]]);
+  assert.equal(ops.webPages('git@github.com:me/app.git', 'main', 'abc').commit, 'https://github.com/me/app/commit/abc');
 });

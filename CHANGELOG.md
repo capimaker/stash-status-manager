@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.1
+
+- Shorter right-click menu on branches, grouped into Sync, Merge, Rebase and Reset, Compare and More.
+- One button per branch that follows its state: fetch, pull, push or publish.
+- Buttons on commits: undo the last one, copy its hash and open it on GitHub or GitLab.
+- Branches such as feature/login and feature/payments are grouped in folders.
+- Merge and rebase say in which direction they go.
+- Branches are colored by state after a fetch: orange needs a pull, green has commits to push, yellow has both, red lost its remote branch.
+- Pull a branch that is behind without switching to it.
+
 ## 0.4.0
 
 - Reset (soft, mixed or hard) with undo, revert, cherry-pick, rebase onto the upstream and change the upstream.

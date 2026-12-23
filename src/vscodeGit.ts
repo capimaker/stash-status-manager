@@ -33,10 +33,10 @@ export async function onRepositoriesChanged(listener: () => void): Promise<vscod
 }
 
 /** False when VS Code does not have this repository open, so the caller has to fetch by itself. */
-export async function fetchWithVsCode(path: string): Promise<boolean> {
+export async function fetchWithVsCode(path: string, only?: string): Promise<boolean> {
   const repo = (await api())?.repositories.find(r => r.rootUri.fsPath === path);
   if (!repo) return false;
-  for (const remote of repo.state.remotes) await repo.fetch(remote.name);
+  for (const name of only ? [only] : repo.state.remotes.map(r => r.name)) await repo.fetch(name);
   return true;
 }
 
