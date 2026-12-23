@@ -2,6 +2,9 @@
 
 ## 0.4.0
 
+- Reset (soft, mixed or hard) with undo, revert, cherry-pick, rebase onto the upstream and change the upstream.
+- Branch actions: merge, rebase, delete, rename, push or publish, tags, compare with the upstream or with your files, and open the branch or a pull request on the web.
+- Compare two branches: the commits only each one has, and the files that changed.
 - New **Branches** section: local and remote branches with their commits and files, switch, new branch, pull and fetch from all remotes.
 - "Apply and remove (pop)" now asks for confirmation, and the stash can be brought back with "Recover Deleted Stash…".
 - Search button: find a stash by part of its name, branch or file names.

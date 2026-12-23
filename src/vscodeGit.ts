@@ -5,6 +5,7 @@ type Repository = {
   rootUri: vscode.Uri;
   state: { remotes: { name: string }[] };
   fetch(remote: string): Promise<void>;
+  push(remote: string, refspec: string, setUpstream: boolean): Promise<void>;
 };
 type GitApi = {
   repositories: Repository[];
@@ -36,5 +37,13 @@ export async function fetchWithVsCode(path: string): Promise<boolean> {
   const repo = (await api())?.repositories.find(r => r.rootUri.fsPath === path);
   if (!repo) return false;
   for (const remote of repo.state.remotes) await repo.fetch(remote.name);
+  return true;
+}
+
+/** Like fetching: VS Code can ask for credentials. False when it does not have the repository open. */
+export async function pushWithVsCode(path: string, remote: string, refspec: string, setUpstream: boolean): Promise<boolean> {
+  const repo = (await api())?.repositories.find(r => r.rootUri.fsPath === path);
+  if (!repo) return false;
+  await repo.push(remote, refspec, setUpstream);
   return true;
 }

@@ -224,25 +224,29 @@ export type Branch = {
   remote: boolean;
   current: boolean;
   upstream?: string;
+  /** Where the upstream lives: the remote and the full ref on it. */
+  remoteName?: string;
+  remoteRef?: string;
   /** The upstream branch was deleted on the remote. */
   gone: boolean;
   ahead: number;
   behind: number;
   age: string;
 };
-export type Commit = { hash: string; parent?: string; subject: string; author: string; age: string };
+export type Commit = { hash: string; parent?: string; merge?: boolean; subject: string; author: string; age: string };
 
 export async function listBranches(repo: string): Promise<Branch[]> {
-  const format = ['%(refname)', '%(refname:short)', '%(HEAD)', '%(upstream:short)', '%(upstream:track,nobracket)', '%(committerdate:relative)', '%(symref)'].join('%00');
+  const format = ['%(refname)', '%(refname:short)', '%(HEAD)', '%(upstream:short)', '%(upstream:track,nobracket)', '%(committerdate:relative)', '%(symref)', '%(upstream:remotename)', '%(upstream:remoteref)'].join('%00');
   const output = await read(repo, ['for-each-ref', `--format=${format}`, 'refs/heads', 'refs/remotes']);
   const branches: Branch[] = [];
   for (const line of output.split('\n')) {
     if (!line) continue;
-    const [ref, name, head, upstream, track, age, symref] = line.split('\0');
+    const [ref, name, head, upstream, track, age, symref, remoteName, remoteRef] = line.split('\0');
     // origin/HEAD only points at another branch of the list.
     if (symref) continue;
     branches.push({
       ref, name, age, upstream: upstream || undefined, gone: track === 'gone',
+      remoteName: remoteName || undefined, remoteRef: remoteRef || undefined,
       remote: ref.startsWith('refs/remotes/'), current: head === '*',
       ahead: Number(/ahead (\d+)/.exec(track)?.[1] || 0), behind: Number(/behind (\d+)/.exec(track)?.[1] || 0)
     });
@@ -255,7 +259,8 @@ export async function listCommits(repo: string, range: string, limit: number): P
   const commits: Commit[] = [];
   for (let i = 0; i + 4 < fields.length; i += 5) {
     const [hash, parents, subject, author, age] = fields.slice(i, i + 5);
-    commits.push({ hash, parent: parents.split(' ')[0] || undefined, subject, author, age });
+    const [parent, second] = parents.split(' ');
+    commits.push({ hash, parent: parent || undefined, ...(second ? { merge: true } : {}), subject, author, age });
   }
   return commits;
 }
@@ -279,11 +284,148 @@ export async function isBranchName(repo: string, name: string): Promise<boolean>
   try { await read(repo, ['check-ref-format', '--branch', name]); return true; } catch { return false; }
 }
 
-export async function createBranch(repo: string, name: string, from: Branch): Promise<void> {
-  await write(repo, ['switch', '--no-track', '-c', name, from.ref]);
+export async function createBranch(repo: string, name: string, from: string): Promise<void> {
+  await write(repo, ['switch', '--no-track', '-c', name, from]);
 }
 
 /** Never merges: it only moves the current branch forward. */
 export async function pullCurrent(repo: string): Promise<void> { await write(repo, ['pull', '--ff-only']); }
 
 export async function fetchAll(repo: string): Promise<void> { await write(repo, ['fetch', '--all']); }
+
+/** What `other` changes since it split from `base`; unrelated histories are compared directly. */
+export async function compareFiles(repo: string, base: string, other: string): Promise<{ from: string; files: StashFile[] }> {
+  let from: string;
+  try { from = (await read(repo, ['merge-base', base, other])).trim(); }
+  catch { from = base; }
+  const files = parseNameStatus(await read(repo, ['diff-tree', '-r', '-M', '--name-status', '-z', from, other]));
+  return { from, files: files.sort((a, b) => a.path.localeCompare(b.path)) };
+}
+
+export type InProgress = 'merge' | 'rebase' | 'cherry-pick' | 'revert';
+
+/** A merge, rebase, cherry-pick or revert that stopped, usually because of conflicts, whoever started it. */
+export async function inProgress(repo: string): Promise<InProgress | undefined> {
+  // A stopped rebase also leaves a cherry-pick head behind, so the order matters.
+  const markers: [string, InProgress][] = [['MERGE_HEAD', 'merge'], ['rebase-merge', 'rebase'], ['rebase-apply', 'rebase'], ['CHERRY_PICK_HEAD', 'cherry-pick'], ['REVERT_HEAD', 'revert']];
+  const paths = (await read(repo, ['rev-parse', ...markers.flatMap(([name]) => ['--git-path', name])])).split(/\r?\n/);
+  return markers.find((_, i) => existsSync(path.resolve(repo, paths[i])))?.[1];
+}
+
+/** Untracked files do not count: Git refuses by itself if one of them would be overwritten. */
+export async function hasUncommitted(repo: string): Promise<boolean> {
+  return !!(await read(repo, ['status', '--porcelain', '--untracked-files=no'])).trim();
+}
+
+async function combine(repo: string, args: string[]): Promise<ApplyResult> {
+  try { await write(repo, args, { env: { GIT_EDITOR: 'true' } }); return 'ok'; }
+  catch (error) {
+    if (await inProgress(repo)) return 'conflict';
+    throw error;
+  }
+}
+export function mergeBranch(repo: string, ref: string): Promise<ApplyResult> { return combine(repo, ['merge', '--no-edit', ref]); }
+export function rebaseOnto(repo: string, ref: string): Promise<ApplyResult> { return combine(repo, ['rebase', ref]); }
+export function continueOperation(repo: string, kind: InProgress): Promise<ApplyResult> {
+  return combine(repo, kind === 'merge' ? ['commit', '--no-edit'] : [kind, '--continue']);
+}
+export async function abortOperation(repo: string, kind: InProgress): Promise<void> { await write(repo, [kind, '--abort']); }
+
+export async function countCommits(repo: string, range: string): Promise<number> {
+  return Number((await read(repo, ['rev-list', '--count', range, '--'])).trim());
+}
+
+/** Commits that no other branch, remote branch or tag holds, so deleting the branch would lose them. */
+export async function commitsOnlyIn(repo: string, ref: string): Promise<number> {
+  const others = (await read(repo, ['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes', 'refs/tags'])).split('\n').filter(r => r && r !== ref);
+  const input = [ref, ...others.map(r => `^${r}`)].join('\n') + '\n';
+  return Number((await write(repo, ['rev-list', '--count', '--stdin'], { input })).trim());
+}
+
+/** Returns the commit the branch pointed to, which is enough to bring it back. */
+export async function deleteBranch(repo: string, name: string): Promise<string> {
+  const hash = (await read(repo, ['rev-parse', '--verify', `refs/heads/${name}`])).trim();
+  await write(repo, ['branch', '-D', name]);
+  return hash;
+}
+export async function restoreBranch(repo: string, name: string, hash: string): Promise<void> { await write(repo, ['branch', name, hash]); }
+export async function renameBranch(repo: string, from: string, to: string): Promise<void> { await write(repo, ['branch', '-m', from, to]); }
+
+export async function isTagName(repo: string, name: string): Promise<boolean> {
+  if (name.startsWith('-')) return false;
+  try { await read(repo, ['check-ref-format', `refs/tags/${name}`]); return true; } catch { return false; }
+}
+export async function createTag(repo: string, name: string, ref: string): Promise<void> { await write(repo, ['tag', name, ref]); }
+
+export async function listRemotes(repo: string): Promise<string[]> { return (await read(repo, ['remote'])).split('\n').filter(Boolean); }
+export async function remoteUrl(repo: string, remote: string): Promise<string> { return (await read(repo, ['remote', 'get-url', remote])).trim(); }
+
+/** Never forced. */
+export async function push(repo: string, remote: string, refspec: string, setUpstream: boolean): Promise<void> {
+  await write(repo, ['push', ...(setUpstream ? ['-u'] : []), remote, refspec]);
+}
+
+/** Tracked files that differ between a branch and what is on disk. */
+export async function workingChanges(repo: string, ref: string): Promise<StashFile[]> {
+  return parseNameStatus(await read(repo, ['diff', '-M', '--name-status', '-z', ref, '--']));
+}
+
+/** The web pages of a branch, for the services whose addresses are known. */
+export function webPages(url: string, branch: string): { branch: string; pullRequest: string } | undefined {
+  const found = /^(?:git@|ssh:\/\/git@|https?:\/\/(?:[^@/]+@)?)(github\.com|gitlab\.com)[:/](.+?)(?:\.git)?\/?$/.exec(url);
+  if (!found) return;
+  const [, host, slug] = found;
+  const name = branch.split('/').map(encodeURIComponent).join('/');
+  const base = `https://${host}/${slug}`;
+  return host === 'github.com'
+    ? { branch: `${base}/tree/${name}`, pullRequest: `${base}/compare/${name}?expand=1` }
+    : { branch: `${base}/-/tree/${name}`, pullRequest: `${base}/-/merge_requests/new?merge_request%5Bsource_branch%5D=${encodeURIComponent(branch)}` };
+}
+
+/** Commits of `head` that are in neither `base` nor the upstream. */
+export async function countUnpushed(repo: string, base: string, head: string, upstream: string): Promise<number> {
+  return Number((await read(repo, ['rev-list', '--count', head, `^${base}`, `^${upstream}`, '--'])).trim());
+}
+
+/** A merge commit is taken relative to the branch it was merged into. */
+export function cherryPick(repo: string, commit: Commit): Promise<ApplyResult> { return combine(repo, ['cherry-pick', ...(commit.merge ? ['-m', '1'] : []), commit.hash]); }
+export function revertCommit(repo: string, commit: Commit): Promise<ApplyResult> { return combine(repo, ['revert', '--no-edit', ...(commit.merge ? ['-m', '1'] : []), commit.hash]); }
+
+export type ResetMode = 'soft' | 'mixed' | 'hard';
+
+export async function headCommit(repo: string): Promise<string> { return (await read(repo, ['rev-parse', '--verify', 'HEAD'])).trim(); }
+
+/**
+ * Moves the current branch. A hard reset would throw uncommitted work away for good, so it is stashed first,
+ * including untracked files when the target would overwrite one of them.
+ */
+export async function reset(repo: string, ref: string, mode: ResetMode, stashMessage: string): Promise<{ previous: string; stashed: boolean }> {
+  const previous = await headCommit(repo);
+  let stashed = false;
+  if (mode === 'hard') {
+    const untracked = (await read(repo, ['ls-files', '--others', '--exclude-standard', '-z'])).split('\0').filter(Boolean);
+    const target = new Set(untracked.length ? (await read(repo, ['ls-tree', '-r', '-z', '--name-only', '--full-tree', ref])).split('\0') : []);
+    const overwritten = untracked.some(name => target.has(name));
+    if (overwritten || await hasUncommitted(repo)) {
+      await write(repo, ['stash', 'push', ...(overwritten ? ['--include-untracked'] : []), '-m', stashMessage]);
+      stashed = true;
+    }
+  }
+  await write(repo, ['reset', `--${mode}`, ref, '--']);
+  return { previous, stashed };
+}
+
+/** Puts the branch back where it was before a reset, only if nothing has moved it since. */
+export async function undoReset(repo: string, branch: string, target: string, previous: string, mode: ResetMode): Promise<boolean> {
+  const current = (await listBranches(repo)).find(b => b.current);
+  const expected = (await read(repo, ['rev-parse', '--verify', `${target}^{commit}`])).trim();
+  if (current?.ref !== branch || await headCommit(repo) !== expected) return false;
+  await write(repo, ['reset', mode === 'hard' ? '--keep' : `--${mode}`, previous, '--']);
+  return true;
+}
+
+export async function setUpstream(repo: string, branch: string, upstream: string): Promise<void> {
+  await write(repo, ['branch', `--set-upstream-to=${upstream}`, branch]);
+}
+
+export async function resolveCommit(repo: string, ref: string): Promise<string> { return (await read(repo, ['rev-parse', '--verify', `${ref}^{commit}`])).trim(); }

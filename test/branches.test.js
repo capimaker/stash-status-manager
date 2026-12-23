@@ -32,7 +32,7 @@ test('branches: list, commits, files, switch, create, fetch and fast-forward pul
     await ops.switchBranch(dir, await branch('origin/shared'));
     assert.equal(run(dir, 'branch', '--show-current'), 'shared');
     await ops.switchBranch(dir, await branch('origin/shared'));
-    await ops.createBranch(dir, 'feature/new', await branch('origin/shared'));
+    await ops.createBranch(dir, 'feature/new', (await branch('origin/shared')).ref);
     assert.equal((await branch('feature/new')).upstream, undefined);
     assert.equal(await ops.isBranchName(dir, 'bad name'), false);
     assert.equal(await ops.isBranchName(dir, '-x'), false);
@@ -45,4 +45,115 @@ test('branches: list, commits, files, switch, create, fetch and fast-forward pul
     await assert.rejects(ops.switchBranch(dir, await branch('main')));
     assert.equal(fs.readFileSync(path.join(dir, 'd.txt'), 'utf8'), 'unsaved work\n');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('comparing branches lists what the other one changes since they split', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stash-compare-test-'));
+  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const commit = (file) => { fs.writeFileSync(path.join(dir, file), file); git('add', file); git('commit', '-qm', file); };
+  try {
+    git('init', '-q', '-b', 'main'); git('config', 'user.name', 'T'); git('config', 'user.email', 't@t');
+    commit('base'); git('switch', '-qc', 'feature'); commit('only-feature');
+    git('switch', '-q', 'main'); commit('only-main');
+    const { files } = await ops.compareFiles(dir, 'refs/heads/main', 'refs/heads/feature');
+    assert.deepEqual(files, [{ status: 'A', path: 'only-feature' }]);
+    assert.deepEqual((await ops.listCommits(dir, 'refs/heads/main..refs/heads/feature', 10)).map(c => c.subject), ['only-feature']);
+    git('switch', '-q', '--orphan', 'unrelated'); commit('alone');
+    assert.ok((await ops.compareFiles(dir, 'refs/heads/main', 'refs/heads/unrelated')).files.some(f => f.path === 'alone'));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('merge, rebase, conflicts, delete and restore, rename, tags, push and web pages', async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'stash-actions-test-')));
+  const remote = path.join(root, 'remote.git'), dir = path.join(root, 'work');
+  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const commit = (file, text) => { fs.writeFileSync(path.join(dir, file), text + '\n'); git('add', file); git('commit', '-qm', text); };
+  try {
+    execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote]); execFileSync('git', ['init', '-q', '-b', 'main', dir]);
+    git('config', 'user.name', 'T'); git('config', 'user.email', 't@t'); git('remote', 'add', 'origin', remote);
+    commit('a.txt', 'base'); await ops.push(dir, 'origin', 'main:main', true);
+    git('switch', '-qc', 'side'); commit('a.txt', 'from side'); git('switch', '-q', 'main'); commit('a.txt', 'from main');
+    const head = git('rev-parse', 'HEAD');
+    for (const [kind, start] of [['merge', ops.mergeBranch], ['rebase', ops.rebaseOnto]]) {
+      assert.equal(await start(dir, 'refs/heads/side'), 'conflict');
+      assert.equal(await ops.inProgress(dir), kind);
+      // Continuing with unresolved files just stays stopped.
+      assert.equal(await ops.continueOperation(dir, kind), 'conflict');
+      await ops.abortOperation(dir, kind);
+      assert.equal(await ops.inProgress(dir), undefined);
+      assert.equal(git('rev-parse', 'HEAD'), head);
+    }
+    assert.equal(await ops.rebaseOnto(dir, 'refs/heads/side'), 'conflict');
+    fs.writeFileSync(path.join(dir, 'a.txt'), 'resolved\n'); git('add', 'a.txt');
+    assert.equal(await ops.continueOperation(dir, 'rebase'), 'ok');
+    assert.equal(await ops.inProgress(dir), undefined);
+    assert.equal(await ops.countUnpushed(dir, 'refs/heads/side', 'refs/heads/main', 'origin/main'), 1);
+
+    git('switch', '-qc', 'lonely'); commit('b.txt', 'only here'); git('switch', '-q', 'main');
+    assert.equal(await ops.commitsOnlyIn(dir, 'refs/heads/lonely'), 1);
+    assert.equal(await ops.commitsOnlyIn(dir, 'refs/heads/side'), 0);
+    const hash = await ops.deleteBranch(dir, 'lonely');
+    await ops.restoreBranch(dir, 'lonely', hash);
+    assert.equal(git('rev-parse', 'lonely'), hash);
+    assert.equal(await ops.mergeBranch(dir, 'refs/heads/lonely'), 'ok');
+
+    await ops.renameBranch(dir, 'lonely', 'renamed');
+    await ops.createTag(dir, 'v1', 'refs/heads/renamed');
+    assert.equal(git('tag'), 'v1');
+    assert.equal(await ops.isTagName(dir, 'bad tag'), false);
+    const main = (await ops.listBranches(dir)).find(b => b.name === 'main');
+    assert.deepEqual([main.remoteName, main.remoteRef], ['origin', 'refs/heads/main']);
+    fs.writeFileSync(path.join(dir, 'a.txt'), 'unsaved\n');
+    assert.equal(await ops.hasUncommitted(dir), true);
+    assert.deepEqual(await ops.workingChanges(dir, 'refs/heads/side'), [{ status: 'M', path: 'a.txt' }, { status: 'A', path: 'b.txt' }]);
+
+    assert.equal(ops.webPages('git@github.com:me/app.git', 'feature/x').pullRequest, 'https://github.com/me/app/compare/feature/x?expand=1');
+    assert.equal(ops.webPages('https://gitlab.com/g/s/app', 'main').branch, 'https://gitlab.com/g/s/app/-/tree/main');
+    assert.equal(ops.webPages('/some/folder.git', 'main'), undefined);
+    assert.equal(ops.webPages('https://github.com.example.org/me/app', 'main'), undefined);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('reset keeps uncommitted work, can be undone, and commits can be reverted and cherry-picked', async () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'stash-reset-test-')));
+  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const file = name => fs.readFileSync(path.join(dir, name), 'utf8');
+  const write = (name, text) => fs.writeFileSync(path.join(dir, name), text);
+  const commit = (name, text) => { write(name, text); git('add', name); git('commit', '-qm', text); return git('rev-parse', 'HEAD'); };
+  try {
+    git('init', '-q', '-b', 'main'); git('config', 'user.name', 'T'); git('config', 'user.email', 't@t');
+    const first = commit('a.txt', 'one'), second = commit('a.txt', 'two');
+    for (const mode of ['soft', 'mixed', 'hard']) {
+      const done = await ops.reset(dir, first, mode, 'safety');
+      assert.equal(git('rev-parse', 'HEAD'), first);
+      assert.equal(file('a.txt'), mode === 'hard' ? 'one' : 'two');
+      assert.equal(await ops.undoReset(dir, 'refs/heads/main', first, done.previous, mode), true);
+      assert.equal(git('rev-parse', 'HEAD'), second);
+      assert.equal(git('status', '--porcelain'), '');
+    }
+    write('a.txt', 'unsaved'); write('keep.txt', 'untracked');
+    assert.equal((await ops.reset(dir, first, 'hard', 'safety')).stashed, true);
+    assert.equal(file('keep.txt'), 'untracked');
+    assert.equal(git('show', 'stash@{0}:a.txt'), 'unsaved');
+    git('switch', '-qc', 'elsewhere');
+    assert.equal(await ops.undoReset(dir, 'refs/heads/main', first, second, 'hard'), false);
+    git('switch', '-q', 'main');
+    // An untracked file that the target would overwrite goes into the stash too.
+    const third = commit('new.txt', 'tracked');
+    git('reset', '-q', '--hard', first); write('new.txt', 'mine');
+    assert.equal((await ops.reset(dir, third, 'hard', 'safety')).stashed, true);
+    assert.equal(git('show', 'stash@{0}^3:new.txt'), 'mine');
+
+    const picked = { hash: second };
+    git('reset', '-q', '--hard', first);
+    assert.equal(await ops.cherryPick(dir, picked), 'ok');
+    assert.equal(file('a.txt'), 'two');
+    assert.equal(await ops.revertCommit(dir, { hash: git('rev-parse', 'HEAD') }), 'ok');
+    assert.equal(file('a.txt'), 'one');
+    commit('a.txt', 'three');
+    assert.equal(await ops.cherryPick(dir, picked), 'conflict');
+    assert.equal(await ops.inProgress(dir), 'cherry-pick');
+    await ops.abortOperation(dir, 'cherry-pick');
+    assert.equal(await ops.inProgress(dir), undefined);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

@@ -35,9 +35,16 @@ Every Git repository found inside the folders you have open, plus any other repo
 A second section in Source Control, **Branches**, so you can look at branches and stashes at the same time.
 
 - Each branch shows what is left to push or pull. Open it to see its latest commits and the files of each one.
-- The filter button chooses what is listed: your local branches (**Auto**), **All**, or the ones you mark.
+- The filter button chooses what is listed: your local branches (the default), **All**, or the ones you mark.
+- **Compare** a branch with the current one, or with any other, to see the commits only each one has and the files that changed. Comparing changes nothing in your repository.
 - **Fetch From All Remotes** downloads what is new without touching your files.
-- On a branch you can switch to it, start a new branch from it, or pull it when it is behind. Pull only moves forward and never creates a merge. Branches cannot be deleted from here.
+- On a branch you can switch to it, start a new branch or a tag from it, pull it when it is behind, rename it, or push or publish it. Right-click for everything.
+- **Merge** another branch into yours, or **rebase** yours onto it. Both ask first, need your changes committed or stashed, and if they stop on conflicts a row at the top lets you continue or cancel.
+- **Delete** removes only your local branch. If it holds commits that are nowhere else you are asked twice, and you can undo from the notification.
+- **Reset** (soft, mixed or hard) asks first and can be undone from the notification. A hard reset stashes your uncommitted changes before moving.
+- On a commit: **revert** it, **cherry-pick** it, reset to it, or start a branch or tag there.
+- Pull only moves forward, and push is never forced.
+- **Compare** with the upstream or with your current files, and open the branch or a new pull request on GitHub or GitLab.
 
 ## Statuses
 
@@ -104,7 +111,7 @@ To use other branches, search for `Stash Status` in Settings:
 
 Gestiona tus stashes de Git con colores, para saber de un vistazo en qué estado está cada uno: **pendiente**, **en la rama actual**, **en pruebas**, **en producción** o **descartado**. Puedes crear, buscar, aplicar, renombrar, borrar y recuperar stashes, ver y comparar sus archivos o traer solo uno.
 
-Los colores se detectan solos según tus ramas. La sección **Ramas** muestra las ramas con sus commits y permite cambiar de rama, crear una, hacer pull y hacer fetch de todos los remotos.
+Los colores se detectan solos según tus ramas. La sección **Ramas** muestra las ramas con sus commits y permite comparar ramas, cambiar de rama, crear una, hacer pull y hacer fetch de todos los remotos.
 
 No añade ningún icono a la barra lateral: está dentro de **Control de código fuente**, en las secciones **Ramas** y **Stashes (Estado)**. La extensión aparece en español si tienes VS Code en español.
 
