@@ -119,4 +119,4 @@ No añade ningún icono a la barra lateral: está dentro de **Control de código
 
 ## License
 
-MIT. This is an independent project, not affiliated with GitLens or GitKraken.
+MIT. This is an independent project.
