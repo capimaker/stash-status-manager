@@ -1,0 +1,40 @@
+import * as vscode from 'vscode';
+
+/** The parts of the API of VS Code's built-in Git extension that are used here. */
+type Repository = {
+  rootUri: vscode.Uri;
+  state: { remotes: { name: string }[] };
+  fetch(remote: string): Promise<void>;
+};
+type GitApi = {
+  repositories: Repository[];
+  onDidOpenRepository: vscode.Event<Repository>;
+  onDidCloseRepository: vscode.Event<Repository>;
+};
+type GitExtension = { enabled: boolean; getAPI(version: 1): GitApi };
+
+/** Undefined when the built-in Git extension is disabled; scanning the folders still works then. */
+async function api(): Promise<GitApi | undefined> {
+  try {
+    const extension = vscode.extensions.getExtension<GitExtension>('vscode.git');
+    const git = extension && await extension.activate();
+    return git?.enabled ? git.getAPI(1) : undefined;
+  } catch { return undefined; }
+}
+
+export async function knownRepositories(): Promise<string[]> {
+  return (await api())?.repositories.filter(r => r.rootUri.scheme === 'file').map(r => r.rootUri.fsPath) || [];
+}
+
+export async function onRepositoriesChanged(listener: () => void): Promise<vscode.Disposable> {
+  const git = await api();
+  return git ? vscode.Disposable.from(git.onDidOpenRepository(listener), git.onDidCloseRepository(listener)) : new vscode.Disposable(() => {});
+}
+
+/** False when VS Code does not have this repository open, so the caller has to fetch by itself. */
+export async function fetchWithVsCode(path: string): Promise<boolean> {
+  const repo = (await api())?.repositories.find(r => r.rootUri.fsPath === path);
+  if (!repo) return false;
+  for (const remote of repo.state.remotes) await repo.fetch(remote.name);
+  return true;
+}

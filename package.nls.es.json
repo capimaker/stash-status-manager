@@ -1,5 +1,15 @@
 {
   "view.name": "Stashes (Estado)",
+  "command.search": "Buscar stashes…",
+  "view.branches": "Ramas",
+  "command.branchFilter": "Elegir las ramas que se ven…",
+  "command.fetch": "Fetch de todos los remotos",
+  "command.refreshBranches": "Actualizar ramas",
+  "command.switchBranch": "Cambiar a esta rama",
+  "command.createBranch": "Nueva rama desde aquí…",
+  "command.pullBranch": "Pull (solo avance rápido)",
+  "command.copyBranch": "Copiar nombre de la rama",
+  "command.copyCommit": "Copiar hash del commit",
   "command.refresh": "Actualizar stashes",
   "command.pending": "Marcar como pendiente",
   "command.prod": "Marcar como en producción",
@@ -24,6 +34,6 @@
   "command.restoreFile": "Traer este archivo del stash…",
   "setting.scanDepth": "Profundidad máxima para buscar repositorios dentro de cada carpeta del workspace.",
   "setting.refreshSeconds": "Intervalo de actualización automática en segundos.",
-  "setting.productionRef": "Rama local o referencia remota local de producción, por ejemplo origin/main. Vacío desactiva la detección de producción.",
+  "setting.productionRef": "Rama de producción, por ejemplo origin/main. Vacío detecta automáticamente la rama principal del remoto.",
   "setting.testRef": "Rama local o referencia remota local de pruebas, por ejemplo origin/test. Vacío desactiva la detección de pruebas."
 }

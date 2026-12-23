@@ -32,3 +32,48 @@ test('detección por contenido en ramas: adiciones, borrados, modificaciones y a
     assert.equal(invalid.matches.size, 0); assert.equal(invalid.errors.length, 1);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+function sandbox() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stash-included-test-'));
+  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const write = (lines) => fs.writeFileSync(path.join(dir, 'file.txt'), lines.join('\n') + '\n');
+  git('init', '-q', '-b', 'main'); git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@example.invalid');
+  const lines = Array.from({ length: 20 }, (_, i) => `line ${i}`);
+  write(lines); git('add', '.'); git('commit', '-qm', 'base');
+  write(lines.with(2, 'from the stash')); git('stash', 'push', '-qm', 'example');
+  const stash = parseStashes(git('stash', 'list', '-z', '--format=format:%H%x00%gd%x00%cr%x00%gs'))[0];
+  const match = async () => (await detect(dir, [stash], '', '')).matches.get(stash.hash);
+  return { dir, git, write, lines, stash, match, commit: (content) => { write(content); git('commit', '-qam', 'change'); } };
+}
+
+test('the current branch counts when it includes the changes, even with other edits', async () => {
+  const s = sandbox();
+  try {
+    assert.equal(await s.match(), undefined);
+    s.commit(s.lines.with(15, 'unrelated'));
+    assert.equal(await s.match(), undefined);
+    s.commit(s.lines.with(2, 'from the stash').with(15, 'unrelated'));
+    assert.deepEqual(await s.match(), { status: 'branch', ref: 'main' });
+    s.commit(s.lines.with(2, 'rewritten later').with(15, 'unrelated'));
+    assert.equal(await s.match(), undefined);
+    s.commit(s.lines);
+    assert.equal(await s.match(), undefined);
+  } finally { fs.rmSync(s.dir, { recursive: true, force: true }); }
+});
+
+test('production is detected from the remote, and the branch says whether it is pushed', async () => {
+  const s = sandbox();
+  const remote = fs.mkdtempSync(path.join(os.tmpdir(), 'stash-remote-test-'));
+  try {
+    execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote]);
+    s.git('remote', 'add', 'origin', remote); s.git('push', '-qu', 'origin', 'main');
+    s.git('switch', '-qc', 'feature'); s.commit(s.lines.with(2, 'from the stash'));
+    assert.deepEqual(await s.match(), { status: 'branch', ref: 'feature' });
+    s.git('push', '-qu', 'origin', 'feature');
+    assert.deepEqual(await s.match(), { status: 'branch', ref: 'feature', upstream: 'origin/feature' });
+    s.git('push', '-q', 'origin', 'feature:main');
+    assert.deepEqual(await s.match(), { status: 'prod', ref: 'origin/main' });
+    s.git('switch', '-q', 'main');
+    assert.equal((await s.match()).status, 'prod');
+  } finally { for (const dir of [s.dir, remote]) fs.rmSync(dir, { recursive: true, force: true }); }
+});

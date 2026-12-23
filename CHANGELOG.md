@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.0
+
+- New **Branches** section: local and remote branches with their commits and files, switch, new branch, pull and fetch from all remotes.
+- "Apply and remove (pop)" now asks for confirmation, and the stash can be brought back with "Recover Deleted Stash…".
+- Search button: find a stash by part of its name, branch or file names.
+- The production branch is detected automatically from the remote.
+- New purple status for stashes whose changes are in the current branch, saying whether they are pushed.
+- A stash is now detected when its changes are included, even if the files have other edits.
+- Colors update on branch switches, commits, pulls and pushes.
+- Repositories that VS Code shows in Source Control are now listed too, even outside the open folders, for example when you open a file from another project.
+- The list updates when VS Code opens or closes a repository.
+
 ## 0.3.2
 
 - Step-by-step screenshots showing where to find the extension.

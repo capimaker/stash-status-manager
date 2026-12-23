@@ -1,5 +1,15 @@
 {
   "view.name": "Stashes (Status)",
+  "command.search": "Search Stashes…",
+  "view.branches": "Branches",
+  "command.branchFilter": "Choose Branches to Show…",
+  "command.fetch": "Fetch From All Remotes",
+  "command.refreshBranches": "Refresh Branches",
+  "command.switchBranch": "Switch to Branch",
+  "command.createBranch": "New Branch From Here…",
+  "command.pullBranch": "Pull (Fast-Forward Only)",
+  "command.copyBranch": "Copy Branch Name",
+  "command.copyCommit": "Copy Commit Hash",
   "command.refresh": "Refresh Stashes",
   "command.pending": "Mark as Pending",
   "command.prod": "Mark as In Production",
@@ -24,6 +34,6 @@
   "command.restoreFile": "Restore This File from Stash…",
   "setting.scanDepth": "Maximum depth when looking for repositories inside each workspace folder.",
   "setting.refreshSeconds": "Automatic refresh interval, in seconds.",
-  "setting.productionRef": "Local branch or local copy of a remote branch used as production, for example origin/main. Leave empty to turn off production detection.",
+  "setting.productionRef": "Branch used as production, for example origin/main. Leave empty to detect the main branch of the remote automatically.",
   "setting.testRef": "Local branch or local copy of a remote branch used for testing, for example origin/test. Leave empty to turn off testing detection."
 }

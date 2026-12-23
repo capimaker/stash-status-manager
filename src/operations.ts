@@ -216,3 +216,74 @@ export async function locateAll(files: string[]): Promise<{ repo: string; path: 
     return { repo: found.repo, path: path.posix.join(path.posix.dirname(found.path), path.basename(file)) };
   }));
 }
+
+export type Branch = {
+  /** Full name, such as refs/heads/main. */
+  ref: string;
+  name: string;
+  remote: boolean;
+  current: boolean;
+  upstream?: string;
+  /** The upstream branch was deleted on the remote. */
+  gone: boolean;
+  ahead: number;
+  behind: number;
+  age: string;
+};
+export type Commit = { hash: string; parent?: string; subject: string; author: string; age: string };
+
+export async function listBranches(repo: string): Promise<Branch[]> {
+  const format = ['%(refname)', '%(refname:short)', '%(HEAD)', '%(upstream:short)', '%(upstream:track,nobracket)', '%(committerdate:relative)', '%(symref)'].join('%00');
+  const output = await read(repo, ['for-each-ref', `--format=${format}`, 'refs/heads', 'refs/remotes']);
+  const branches: Branch[] = [];
+  for (const line of output.split('\n')) {
+    if (!line) continue;
+    const [ref, name, head, upstream, track, age, symref] = line.split('\0');
+    // origin/HEAD only points at another branch of the list.
+    if (symref) continue;
+    branches.push({
+      ref, name, age, upstream: upstream || undefined, gone: track === 'gone',
+      remote: ref.startsWith('refs/remotes/'), current: head === '*',
+      ahead: Number(/ahead (\d+)/.exec(track)?.[1] || 0), behind: Number(/behind (\d+)/.exec(track)?.[1] || 0)
+    });
+  }
+  return branches.sort((a, b) => Number(b.current) - Number(a.current) || Number(a.remote) - Number(b.remote) || a.name.localeCompare(b.name));
+}
+
+export async function listCommits(repo: string, range: string, limit: number): Promise<Commit[]> {
+  const fields = (await read(repo, ['log', '-z', '--format=%H%x00%P%x00%s%x00%an%x00%cr', `--max-count=${limit}`, range, '--'])).split('\0');
+  const commits: Commit[] = [];
+  for (let i = 0; i + 4 < fields.length; i += 5) {
+    const [hash, parents, subject, author, age] = fields.slice(i, i + 5);
+    commits.push({ hash, parent: parents.split(' ')[0] || undefined, subject, author, age });
+  }
+  return commits;
+}
+
+/** A merge is compared with its first parent, and the first commit with nothing. */
+export async function commitFiles(repo: string, commit: Commit): Promise<StashFile[]> {
+  const range = commit.parent ? [commit.parent, commit.hash] : ['--root', '--no-commit-id', commit.hash];
+  return parseNameStatus(await read(repo, ['diff-tree', '-r', '-M', '--name-status', '-z', ...range])).sort((a, b) => a.path.localeCompare(b.path));
+}
+
+/** Git itself refuses when the switch would overwrite uncommitted changes. */
+export async function switchBranch(repo: string, branch: Branch): Promise<void> {
+  if (!branch.remote) { await write(repo, ['switch', '--no-guess', branch.name]); return; }
+  const local = branch.name.slice(branch.name.indexOf('/') + 1);
+  const exists = (await listBranches(repo)).some(b => !b.remote && b.name === local);
+  await write(repo, exists ? ['switch', '--no-guess', local] : ['switch', '--track', branch.ref]);
+}
+
+export async function isBranchName(repo: string, name: string): Promise<boolean> {
+  if (name.startsWith('-')) return false;
+  try { await read(repo, ['check-ref-format', '--branch', name]); return true; } catch { return false; }
+}
+
+export async function createBranch(repo: string, name: string, from: Branch): Promise<void> {
+  await write(repo, ['switch', '--no-track', '-c', name, from.ref]);
+}
+
+/** Never merges: it only moves the current branch forward. */
+export async function pullCurrent(repo: string): Promise<void> { await write(repo, ['pull', '--ff-only']); }
+
+export async function fetchAll(repo: string): Promise<void> { await write(repo, ['fetch', '--all']); }

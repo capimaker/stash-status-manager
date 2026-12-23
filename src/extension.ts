@@ -1,21 +1,22 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
-import { promises as fs } from 'fs';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { parseStashes, stateKey, Stash, Status } from './model';
 import { detect, Match } from './detection';
+import { discoverRepositories } from './discovery';
+import { knownRepositories, onRepositoriesChanged } from './vscodeGit';
 import * as ops from './operations';
+import { fileScheme, fileUri } from './fileUri';
+import { Branches, Node as BranchItem } from './branches';
 import { setTranslator } from './l10n';
 
 const exec = promisify(execFile);
 const t = vscode.l10n.t;
 const scheme = 'stash-status';
 const patchScheme = 'stash-status-patch';
-const fileScheme = 'stash-status-file';
 const storage = 'stashStatus.states.v1';
 const droppedStorage = 'stashStatus.dropped.v1';
-const skipped = new Set(['.git', 'node_modules', '.svn', '.hg', 'vendor', 'dist', 'build', 'out', '.venv', 'venv']);
 const info: Record<Status, { text: string; badge: string; color: string }> = {
   pending: { text: t('Pending'), badge: 'PD', color: 'gitDecoration.modifiedResourceForeground' },
   prod: { text: t('In production'), badge: 'PR', color: 'gitDecoration.addedResourceForeground' },
@@ -23,7 +24,8 @@ const info: Record<Status, { text: string; badge: string; color: string }> = {
 };
 const automaticInfo = {
   prod: { text: t('Matches production'), badge: 'PR', color: 'gitDecoration.addedResourceForeground' },
-  test: { text: t('Matches testing'), badge: 'TS', color: 'charts.blue' }
+  test: { text: t('Matches testing'), badge: 'TS', color: 'charts.blue' },
+  branch: { text: t('In current branch'), badge: 'BR', color: 'charts.purple' }
 };
 
 const fileInfo: Record<ops.StashFile['status'], { text: string; color: string }> = {
@@ -45,10 +47,6 @@ type Dropped = { repo: string; hash: string; subject: string; date: number };
 type FileNode = { kind: 'file'; parent: StashNode; file: ops.StashFile };
 type Node = RepoNode | StashNode | FileNode;
 
-/** An empty ref stands for a side of the comparison where the file does not exist. */
-function fileUri(repo: string, ref: string, file: string, status?: ops.StashFile['status']): vscode.Uri {
-  return vscode.Uri.from({ scheme: fileScheme, path: '/' + file, query: JSON.stringify({ repo, ref, status }) });
-}
 function sides(repo: string, hash: string, file: ops.StashFile): { before: vscode.Uri; after: vscode.Uri } {
   const added = file.status === 'A' || file.status === 'U';
   return {
@@ -82,6 +80,8 @@ class Manager implements vscode.TreeDataProvider<Node>, vscode.FileDecorationPro
   private readonly decorationsChanged = new vscode.EventEmitter<vscode.Uri | vscode.Uri[] | undefined>();
   readonly onDidChangeFileDecorations = this.decorationsChanged.event;
   private repositories: RepoNode[] = [];
+  /** Revealing a node in the view needs the same object the view was given. */
+  private readonly stashNodes = new WeakMap<RepoNode, StashNode[]>();
   private view?: vscode.TreeView<Node>;
   private busy = false;
   private queued = false;
@@ -98,26 +98,33 @@ class Manager implements vscode.TreeDataProvider<Node>, vscode.FileDecorationPro
   constructor(private readonly context: vscode.ExtensionContext) {
     this.states = context.workspaceState.get<Record<string, Status>>(storage, {});
   }
+  /** Set by whoever else shows Git data. */
+  onGitChange?: () => void;
   setView(view: vscode.TreeView<Node>) { this.view = view; }
   startTimer() {
     if (this.timer) clearInterval(this.timer);
     const seconds = vscode.workspace.getConfiguration('stashStatus').get<number>('refreshSeconds', 30);
-    this.timer = setInterval(() => { if (this.view?.visible) void this.refresh(); }, Math.max(10, seconds) * 1000);
+    this.timer = setInterval(() => { if (this.view?.visible) void this.refresh(); this.onGitChange?.(); }, Math.max(10, seconds) * 1000);
   }
-  /** Picks up stashes created or removed by VS Code, a terminal or any other extension. */
-  private async watchStashes(repos: string[]) {
+  /** Picks up stashes, commits, branch switches, pulls and pushes made by VS Code, a terminal or any other tool. */
+  private async watchGit(repos: string[]) {
     for (const [repo, watcher] of this.watchers) if (!repos.includes(repo)) { watcher.dispose(); this.watchers.delete(repo); }
     for (const repo of repos) {
       if (this.watchers.has(repo)) continue;
       try {
-        const log = path.resolve(repo, (await git(repo, ['rev-parse', '--git-path', 'logs/refs/stash'])).trim());
-        const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(path.dirname(log)), 'stash'));
         const changed = () => {
           clearTimeout(this.external);
-          this.external = setTimeout(() => { if (this.view?.visible) void this.refresh(); }, 300);
+          this.external = setTimeout(() => { if (this.view?.visible) void this.refresh(); this.onGitChange?.(); }, 300);
         };
-        watcher.onDidChange(changed); watcher.onDidCreate(changed); watcher.onDidDelete(changed);
-        this.watchers.set(repo, watcher);
+        // Git appends to these logs on every such change. A linked worktree keeps HEAD apart from the refs.
+        const watchers: vscode.Disposable[] = [];
+        for (const [file, pattern] of [['logs/HEAD', 'HEAD'], ['logs/refs/stash', '**']]) {
+          const log = path.resolve(repo, (await git(repo, ['rev-parse', '--git-path', file])).trim());
+          const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(path.dirname(log)), pattern));
+          watcher.onDidChange(changed); watcher.onDidCreate(changed); watcher.onDidDelete(changed);
+          watchers.push(watcher);
+        }
+        this.watchers.set(repo, vscode.Disposable.from(...watchers));
       } catch { /* the periodic refresh still covers this repository */ }
     }
   }
@@ -127,8 +134,14 @@ class Manager implements vscode.TreeDataProvider<Node>, vscode.FileDecorationPro
   }
   private status(node: StashNode): Status { return this.states[stateKey(node.repo, node.stash.hash)] || 'pending'; }
   private presentation(repo: string, hash: string) {
-    const match = this.matches.get(stateKey(repo, hash));
+    const match = this.shownMatch(repo, hash);
     return match ? automaticInfo[match.status] : info[this.states[stateKey(repo, hash)] || 'pending'];
+  }
+  /** Being in the current branch says less than a status set by hand, so it only replaces "pending". */
+  private shownMatch(repo: string, hash: string): Match | undefined {
+    const match = this.matches.get(stateKey(repo, hash));
+    if (match?.status === 'branch' && (this.states[stateKey(repo, hash)] || 'pending') !== 'pending') return;
+    return match;
   }
   getTreeItem(node: Node): vscode.TreeItem {
     if (node.kind === 'repo') {
@@ -154,7 +167,7 @@ class Manager implements vscode.TreeDataProvider<Node>, vscode.FileDecorationPro
       return item;
     }
     const status = this.presentation(node.repo, node.stash.hash);
-    const match = this.matches.get(stateKey(node.repo, node.stash.hash));
+    const match = this.shownMatch(node.repo, node.stash.hash);
     const { prefix, text } = ops.splitSubject(node.stash.subject);
     const branch = /^On (.+): $/.exec(prefix)?.[1];
     const item = new vscode.TreeItem(text, vscode.TreeItemCollapsibleState.Collapsed);
@@ -163,15 +176,51 @@ class Manager implements vscode.TreeDataProvider<Node>, vscode.FileDecorationPro
     item.resourceUri = this.uri(node);
     item.iconPath = new vscode.ThemeIcon('git-stash', new vscode.ThemeColor(status.color));
     item.description = [status.text, branch, node.stash.ref, node.stash.age].filter(Boolean).join(' · ');
-    item.tooltip = `${node.stash.subject}\n${status.text}${match ? ` ${t('{0} (whole-file comparison, deployment not verified)\nManual status: {1}', `(${match.ref})`, info[this.status(node)].text)}` : ' (manual)'}\n${node.stash.ref}\n${node.stash.hash}\n${node.repo}`;
+    const detail = !match ? ' (manual)'
+      : ` ${t('{0} (the stash changes are included, deployment not verified)\nManual status: {1}', `(${match.ref})`, info[this.status(node)].text)}`;
+    const push = match?.status !== 'branch' ? '' : `\n${match.upstream ? t('Pushed to {0}', match.upstream) : t('Only on this computer, not pushed')}`;
+    item.tooltip = `${node.stash.subject}\n${status.text}${detail}${push}\n${node.stash.ref}\n${node.stash.hash}\n${node.repo}`;
     return item;
   }
   async getChildren(node?: Node): Promise<Node[]> {
     if (!node) return this.repositories;
-    if (node.kind === 'repo') return node.stashes.map((stash, i) => ({ kind: 'stash', repo: node.path, stash, duplicate: node.stashes.slice(0, i).filter(s => s.hash === stash.hash).length }));
+    if (node.kind === 'repo') return this.stashesOf(node);
     if (node.kind === 'file') return [];
     try { return (await this.filesOf(node)).map(file => ({ kind: 'file', parent: node, file })); }
     catch (error) { void vscode.window.showErrorMessage(t('Could not read the files in the stash: {0}', message(error))); return []; }
+  }
+  private stashesOf(repo: RepoNode): StashNode[] {
+    let nodes = this.stashNodes.get(repo);
+    if (!nodes) {
+      nodes = repo.stashes.map((stash, i): StashNode => ({ kind: 'stash', repo: repo.path, stash, duplicate: repo.stashes.slice(0, i).filter(s => s.hash === stash.hash).length }));
+      this.stashNodes.set(repo, nodes);
+    }
+    return nodes;
+  }
+  getParent(node: Node): Node | undefined {
+    if (node.kind === 'repo') return;
+    return node.kind === 'file' ? node.parent : this.repositories.find(r => r.path === node.repo);
+  }
+  /** A filter box at the top of the window; choosing a result selects the stash in the view. */
+  async search() {
+    const stashes = () => this.repositories.flatMap(repo => this.stashesOf(repo));
+    if (!stashes().length) { void vscode.window.showInformationMessage(t('There are no stashes to search.')); return; }
+    const several = this.repositories.filter(r => r.stashes.length).length > 1;
+    const items = Promise.all(stashes().map(async node => {
+      const { prefix, text } = ops.splitSubject(node.stash.subject);
+      const files = await this.filesOf(node).catch(() => [] as ops.StashFile[]);
+      return {
+        label: text,
+        description: [this.presentation(node.repo, node.stash.hash).text, /^On (.+): $/.exec(prefix)?.[1], several ? path.basename(node.repo) : '', node.stash.age].filter(Boolean).join(' · '),
+        detail: files.map(f => f.path).join(', '),
+        node
+      };
+    }));
+    const choice = await vscode.window.showQuickPick(items, { title: t('Search stashes'), placeHolder: t('Type part of a name, branch or file'), matchOnDescription: true, matchOnDetail: true });
+    if (!choice) return;
+    // The list may have been refreshed while the box was open.
+    const node = stashes().find(n => n.repo === choice.node.repo && n.stash.hash === choice.node.stash.hash && n.duplicate === choice.node.duplicate);
+    if (node) await this.view?.reveal(node, { select: true, focus: true, expand: true });
   }
   private async filesOf(node: StashNode): Promise<ops.StashFile[]> {
     const key = stateKey(node.repo, node.stash.hash);
@@ -215,14 +264,15 @@ class Manager implements vscode.TreeDataProvider<Node>, vscode.FileDecorationPro
       { label: t('Apply'), description: t('Keeps the stash in the list'), remove: false },
       { label: t('Apply and remove (pop)'), description: t('Removes it from the list, unless there are conflicts'), remove: true }
     ], { title: t('Apply "{0}"', ops.splitSubject(node.stash.subject).text) });
-    if (choice) await this.apply(node, choice.remove, true);
+    if (choice) await this.apply(node, choice.remove);
   }
-  async apply(node: StashNode | undefined, remove: boolean, confirmed = false) {
+  async apply(node: StashNode | undefined, remove: boolean) {
     if (node?.kind !== 'stash') return;
-    if (remove && !confirmed && !await confirm(t('Apply "{0}" and remove it from the list?', node.stash.subject), t('If there are conflicts, the stash is kept.'), t('Apply and remove'))) return;
+    if (remove && !await confirm(t('Apply "{0}" and remove it from the list?', node.stash.subject), t('The changes are copied to your files and the stash is deleted from the list. If there are conflicts, it is kept. You can bring it back with "Recover Deleted Stash…" in the view menu.'), t('Apply and remove'))) return;
     if (!await saveDocuments()) return;
     await this.operate(t('Could not apply the stash'), async () => {
       const result = remove ? await ops.pop(node.repo, node.stash) : await ops.apply(node.repo, node.stash);
+      if (remove && result !== 'conflict') await this.remember(node);
       if (result === 'conflict') void vscode.window.showWarningMessage(t('The stash was applied with conflicts. Resolve them in Source Control; the stash is still in the list.'));
       else void vscode.window.showInformationMessage(remove ? t('Stash applied and removed from the list.') : t('Stash applied.'));
     });
@@ -233,11 +283,16 @@ class Manager implements vscode.TreeDataProvider<Node>, vscode.FileDecorationPro
     await this.operate(t('Could not delete the stash'), async () => {
       await ops.drop(node.repo, node.stash);
       const { hash, subject } = node.stash;
-      await this.context.workspaceState.update(droppedStorage, [{ repo: node.repo, hash, subject, date: Date.now() }, ...this.dropped().filter(d => d.hash !== hash || d.repo !== node.repo)].slice(0, 30));
+      await this.remember(node);
       void vscode.window.showInformationMessage(t('Stash deleted: {0}', node.stash.subject), t('Undo')).then(choice => {
         if (choice) void this.recover(node.repo, node.stash.hash, node.stash.subject);
       });
     });
+  }
+  /** Keeps what is needed to bring back a stash that left the list. */
+  private async remember(node: StashNode): Promise<void> {
+    const { hash, subject } = node.stash;
+    await this.context.workspaceState.update(droppedStorage, [{ repo: node.repo, hash, subject, date: Date.now() }, ...this.dropped().filter(d => d.hash !== hash || d.repo !== node.repo)].slice(0, 30));
   }
   private dropped(): Dropped[] { return this.context.workspaceState.get<Dropped[]>(droppedStorage, []); }
   private recover(repo: string, hash: string, subject: string): Promise<void> {
@@ -294,7 +349,7 @@ class Manager implements vscode.TreeDataProvider<Node>, vscode.FileDecorationPro
   private async pickRepository(): Promise<string | undefined> {
     let repos = this.repositories.map(r => r.path);
     if (!repos.length) {
-      try { repos = await discoverRepositories(); } catch (error) { void vscode.window.showErrorMessage(message(error)); return; }
+      try { repos = await findRepositories(); } catch (error) { void vscode.window.showErrorMessage(message(error)); return; }
     }
     if (!repos.length) void vscode.window.showInformationMessage(t('No Git repositories found.'));
     if (repos.length < 2) return repos[0];
@@ -362,8 +417,8 @@ class Manager implements vscode.TreeDataProvider<Node>, vscode.FileDecorationPro
     try {
       // The message pushes the list down, so showing it on every refresh would move buttons under the pointer.
       if (this.view && !this.repositories.length) this.view.message = t('Looking for repositories…');
-      const repos = await discoverRepositories();
-      await this.watchStashes(repos);
+      const repos = await findRepositories();
+      await this.watchGit(repos);
       const newMatches = new Map<string, Match>();
       this.repositories = await Promise.all(repos.map(async repo => {
         try {
@@ -404,27 +459,10 @@ async function saveDocuments(): Promise<boolean> {
 }
 function message(error: unknown): string { return error instanceof Error ? error.message : String(error); }
 
-async function discoverRepositories(): Promise<string[]> {
+async function findRepositories(): Promise<string[]> {
   const roots = (vscode.workspace.workspaceFolders || []).filter(folder => folder.uri.scheme === 'file').map(folder => folder.uri.fsPath);
-  if (!roots.length) return [];
-  // Distinguish an unavailable Git executable from a folder that is not a repository.
-  await exec('git', ['--version'], { timeout: 10000, windowsHide: true });
-  const found = new Set<string>();
   const maxDepth = Math.min(12, Math.max(0, vscode.workspace.getConfiguration('stashStatus').get<number>('scanDepth', 5)));
-  async function addRepo(dir: string) {
-    try { found.add(path.resolve((await git(dir, ['rev-parse', '--show-toplevel'])).trim())); } catch { /* not a repository */ }
-  }
-  async function walk(dir: string, depth: number): Promise<void> {
-    let entries: import('fs').Dirent[];
-    try { entries = await fs.readdir(dir, { withFileTypes: true }); } catch { return; }
-    if (entries.some(e => e.name === '.git' && (e.isDirectory() || e.isFile()))) await addRepo(dir);
-    if (depth >= maxDepth) return;
-    for (const entry of entries) {
-      if (entry.isDirectory() && !skipped.has(entry.name)) await walk(path.join(dir, entry.name), depth + 1);
-    }
-  }
-  for (const root of roots) { await addRepo(root); await walk(root, 0); }
-  return [...found].sort((a, b) => a.localeCompare(b));
+  return discoverRepositories(roots, await knownRepositories(), maxDepth);
 }
 
 export function activate(context: vscode.ExtensionContext) {
@@ -433,10 +471,27 @@ export function activate(context: vscode.ExtensionContext) {
   const view = vscode.window.createTreeView('stashStatus.view', { treeDataProvider: manager, showCollapseAll: true });
   manager.setView(view);
   manager.startTimer();
+  const branches = new Branches(context, findRepositories);
+  const branchView = vscode.window.createTreeView('stashStatus.branches', { treeDataProvider: branches, showCollapseAll: true });
+  branches.setView(branchView);
+  manager.onGitChange = () => { if (branchView.visible) branches.refresh(); };
+  // The stash view watches Git, also when it is collapsed and only the branches are shown.
+  context.subscriptions.push(branches, branchView,
+    vscode.commands.registerCommand('stashStatus.branchFilter', () => branches.chooseFilter()),
+    vscode.commands.registerCommand('stashStatus.fetch', () => branches.fetch()),
+    vscode.commands.registerCommand('stashStatus.refreshBranches', () => branches.refresh()),
+    vscode.commands.registerCommand('stashStatus.switchBranch', (node?: BranchItem) => branches.switchTo(node)),
+    vscode.commands.registerCommand('stashStatus.createBranch', (node?: BranchItem) => branches.createFrom(node)),
+    vscode.commands.registerCommand('stashStatus.pullBranch', (node?: BranchItem) => branches.pull(node)),
+    vscode.commands.registerCommand('stashStatus.copyBranch', (node?: BranchItem) => branches.copyName(node)),
+    vscode.commands.registerCommand('stashStatus.copyCommit', (node?: BranchItem) => branches.copyName(node)),
+    vscode.workspace.onDidChangeWorkspaceFolders(() => branches.refresh()),
+    vscode.workspace.onDidGrantWorkspaceTrust(() => branches.refresh()));
   context.subscriptions.push(manager, view,
     vscode.window.registerFileDecorationProvider(manager),
     vscode.workspace.registerTextDocumentContentProvider(patchScheme, manager),
     vscode.commands.registerCommand('stashStatus.refresh', () => manager.refresh()),
+    vscode.commands.registerCommand('stashStatus.search', () => manager.search()),
     vscode.workspace.registerFileSystemProvider(fileScheme, new StashFiles(), { isReadonly: true, isCaseSensitive: true }),
     vscode.commands.registerCommand('stashStatus.open', (node?: StashNode) => manager.open(node)),
     vscode.commands.registerCommand('stashStatus.openAll', (node?: StashNode) => manager.openAll(node)),
@@ -462,5 +517,6 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('stashStatus')) { manager.startTimer(); void manager.refresh(); } }),
     view.onDidChangeVisibility(e => { if (e.visible) void manager.refresh(); })
   );
+  void onRepositoriesChanged(() => { if (view.visible) void manager.refresh(); branches.refresh(); }).then(listener => context.subscriptions.push(listener));
   void manager.refresh();
 }

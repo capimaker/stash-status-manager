@@ -2,7 +2,7 @@
   "name": "stash-status-manager",
   "displayName": "Stash Status Manager",
   "description": "Manage your Git stashes and organize them with statuses and colors. English and Spanish.",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "publisher": "capimaker",
   "author": "Carlos Ramos",
   "license": "MIT",
@@ -15,10 +15,19 @@
   "extensionKind": ["workspace"],
   "main": "./out/extension.js",
   "l10n": "./l10n",
-  "activationEvents": ["onView:stashStatus.view", "onFileSystem:stash-status-file"],
+  "activationEvents": ["onView:stashStatus.view", "onView:stashStatus.branches", "onFileSystem:stash-status-file"],
   "contributes": {
-    "views": { "scm": [{ "id": "stashStatus.view", "name": "%view.name%", "contextualTitle": "%view.name%" }] },
+    "views": { "scm": [{ "id": "stashStatus.branches", "name": "%view.branches%", "contextualTitle": "%view.branches%" }, { "id": "stashStatus.view", "name": "%view.name%", "contextualTitle": "%view.name%" }] },
     "commands": [
+      { "command": "stashStatus.search", "title": "%command.search%", "icon": "$(search)" },
+      { "command": "stashStatus.branchFilter", "title": "%command.branchFilter%", "icon": "$(filter)" },
+      { "command": "stashStatus.fetch", "title": "%command.fetch%", "icon": "$(cloud-download)" },
+      { "command": "stashStatus.refreshBranches", "title": "%command.refreshBranches%", "icon": "$(refresh)" },
+      { "command": "stashStatus.switchBranch", "title": "%command.switchBranch%", "icon": "$(arrow-swap)" },
+      { "command": "stashStatus.createBranch", "title": "%command.createBranch%", "icon": "$(git-branch)" },
+      { "command": "stashStatus.pullBranch", "title": "%command.pullBranch%", "icon": "$(repo-pull)" },
+      { "command": "stashStatus.copyBranch", "title": "%command.copyBranch%" },
+      { "command": "stashStatus.copyCommit", "title": "%command.copyCommit%" },
       { "command": "stashStatus.refresh", "title": "%command.refresh%", "icon": "$(refresh)" },
       { "command": "stashStatus.pending", "title": "%command.pending%" },
       { "command": "stashStatus.prod", "title": "%command.prod%" },
@@ -43,8 +52,16 @@
       { "command": "stashStatus.restoreFile", "title": "%command.restoreFile%" }
     ],
     "menus": {
-      "view/title": [{ "command": "stashStatus.recover", "when": "view == stashStatus.view", "group": "1_recover@1" }, { "command": "stashStatus.create", "when": "view == stashStatus.view", "group": "navigation@1" }, { "command": "stashStatus.refresh", "when": "view == stashStatus.view", "group": "navigation@2" }],
+      "view/title": [{ "command": "stashStatus.branchFilter", "when": "view == stashStatus.branches", "group": "navigation@1" }, { "command": "stashStatus.fetch", "when": "view == stashStatus.branches", "group": "navigation@2" }, { "command": "stashStatus.refreshBranches", "when": "view == stashStatus.branches", "group": "navigation@3" }, { "command": "stashStatus.recover", "when": "view == stashStatus.view", "group": "1_recover@1" }, { "command": "stashStatus.search", "when": "view == stashStatus.view", "group": "navigation@1" }, { "command": "stashStatus.create", "when": "view == stashStatus.view", "group": "navigation@2" }, { "command": "stashStatus.refresh", "when": "view == stashStatus.view", "group": "navigation@3" }],
       "view/item/context": [
+        { "command": "stashStatus.switchBranch", "when": "view == stashStatus.branches && viewItem =~ /^branch other/", "group": "inline@2" },
+        { "command": "stashStatus.createBranch", "when": "view == stashStatus.branches && viewItem =~ /^branch/", "group": "inline@3" },
+        { "command": "stashStatus.pullBranch", "when": "view == stashStatus.branches && viewItem =~ /behind/", "group": "inline@1" },
+        { "command": "stashStatus.switchBranch", "when": "view == stashStatus.branches && viewItem =~ /^branch other/", "group": "1_branch@1" },
+        { "command": "stashStatus.pullBranch", "when": "view == stashStatus.branches && viewItem =~ /behind/", "group": "1_branch@2" },
+        { "command": "stashStatus.createBranch", "when": "view == stashStatus.branches && viewItem =~ /^branch/", "group": "1_branch@3" },
+        { "command": "stashStatus.copyBranch", "when": "view == stashStatus.branches && viewItem =~ /^branch/", "group": "2_copy@1" },
+        { "command": "stashStatus.copyCommit", "when": "view == stashStatus.branches && viewItem == commit", "group": "2_copy@1" },
         { "command": "stashStatus.pending", "when": "view == stashStatus.view && viewItem == stash", "group": "3_status@1" },
         { "command": "stashStatus.prod", "when": "view == stashStatus.view && viewItem == stash", "group": "3_status@2" },
         { "command": "stashStatus.discarded", "when": "view == stashStatus.view && viewItem == stash", "group": "3_status@3" },
@@ -81,7 +98,7 @@
         { "command": "stashStatus.createFromGroup", "when": "scmProvider == git && scmResourceGroup =~ /^(index|workingTree|untracked)$/", "group": "inline@-1" },
         { "command": "stashStatus.createFromGroup", "when": "scmProvider == git && scmResourceGroup =~ /^(index|workingTree|untracked)$/", "group": "1_modification@9" }
       ],
-      "commandPalette": [
+      "commandPalette": [{ "command": "stashStatus.switchBranch", "when": "false" }, { "command": "stashStatus.createBranch", "when": "false" }, { "command": "stashStatus.pullBranch", "when": "false" }, { "command": "stashStatus.copyBranch", "when": "false" }, { "command": "stashStatus.copyCommit", "when": "false" }, 
         { "command": "stashStatus.pending", "when": "false" },
         { "command": "stashStatus.prod", "when": "false" },
         { "command": "stashStatus.discarded", "when": "false" },

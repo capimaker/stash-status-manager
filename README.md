@@ -26,6 +26,19 @@ The extension adds no icon to the Activity Bar. It lives inside **Source Control
 
 ![Context menu of a stash](images/screenshots/menu.png)
 
+## Which repositories are listed
+
+Every Git repository found inside the folders you have open, plus any other repository VS Code shows in Source Control, for example the one of a file you opened from another project.
+
+## Branches
+
+A second section in Source Control, **Branches**, so you can look at branches and stashes at the same time.
+
+- Each branch shows what is left to push or pull. Open it to see its latest commits and the files of each one.
+- The filter button chooses what is listed: your local branches (**Auto**), **All**, or the ones you mark.
+- **Fetch From All Remotes** downloads what is new without touching your files.
+- On a branch you can switch to it, start a new branch from it, or pull it when it is behind. Pull only moves forward and never creates a merge. Branches cannot be deleted from here.
+
 ## Statuses
 
 | Color | Badge | Meaning |
@@ -33,6 +46,7 @@ The extension adds no icon to the Activity Bar. It lives inside **Source Control
 | Yellow | `PD` | Pending |
 | Green | `PR` | In production, set by hand or detected |
 | Blue | `TS` | Matches the testing branch |
+| Purple | `BR` | In the branch you have checked out |
 | Red | `XX` | Discarded |
 
 Right-click a stash to change its status. It is only a label: marking a stash as discarded does not delete it. Exact shades depend on your theme.
@@ -48,20 +62,28 @@ Buttons follow the usual GitLens layout, so they feel familiar.
 
 If you delete a stash by mistake, use **Undo** in the notification or **Recover Deleted Stash…** in the view's `…` menu, as long as Git has not cleaned up its data.
 
-## Production and testing detection (optional)
+## Automatic detection
 
-In Settings, search for `Stash Status` and enter the branches to compare against:
+The colors follow your branches, with nothing to configure:
 
-| Setting | What it is for | Example |
+| Color | When |
+| --- | --- |
+| Green `PR` | The changes are in production: the main branch of the remote (`origin/main`, or whatever it uses) |
+| Blue `TS` | They are in the testing branch, if you set one |
+| Purple `BR` | They are in the branch you have checked out. Hover to see whether they are pushed |
+
+The colors update when you switch branches, commit, pull or push. Purple only replaces **Pending**: a status you set by hand is kept.
+
+A stash is detected when the branch contains its changes, even if the same files have other edits. If later edits touch the same or adjacent lines, or for binary, renamed or new files that changed afterwards, the match can be missed. It is a hint, not proof that anything was deployed. Your local copy of remote branches is used, so run `git fetch` to see what others pushed.
+
+To use other branches, search for `Stash Status` in Settings:
+
+| Setting | What it is for | Default |
 | --- | --- | --- |
-| `stashStatus.productionRef` | Production branch | `origin/main` |
-| `stashStatus.testRef` | Testing branch | `origin/test` |
+| `stashStatus.productionRef` | Production branch | Detected |
+| `stashStatus.testRef` | Testing branch, for example `origin/test` | None |
 | `stashStatus.scanDepth` | Depth when looking for repositories | `5` |
 | `stashStatus.refreshSeconds` | Seconds between refreshes | `30` |
-
-A stash matches when all of its files are identical to the ones on that branch. This is a hint, not proof that it was deployed: if a file changed afterwards, the match may be missed. Your local copy of the branch is used, so run `git fetch` to keep it up to date.
-
-An automatic match is shown instead of your manual status, which is kept and visible on hover.
 
 ## Requirements
 
@@ -80,9 +102,11 @@ An automatic match is shown instead of your manual status, which is kept and vis
 
 ## En español
 
-Gestiona tus stashes de Git y márcalos como **pendiente**, **en producción** o **descartado**, con colores, para saber de un vistazo en qué estado está cada uno. Puedes crear, aplicar, renombrar, borrar y recuperar stashes, ver y comparar sus archivos o traer solo uno.
+Gestiona tus stashes de Git con colores, para saber de un vistazo en qué estado está cada uno: **pendiente**, **en la rama actual**, **en pruebas**, **en producción** o **descartado**. Puedes crear, buscar, aplicar, renombrar, borrar y recuperar stashes, ver y comparar sus archivos o traer solo uno.
 
-No añade ningún icono a la barra lateral: está dentro de **Control de código fuente**, en la sección **Stashes (Estado)**. La extensión aparece en español si tienes VS Code en español.
+Los colores se detectan solos según tus ramas. La sección **Ramas** muestra las ramas con sus commits y permite cambiar de rama, crear una, hacer pull y hacer fetch de todos los remotos.
+
+No añade ningún icono a la barra lateral: está dentro de **Control de código fuente**, en las secciones **Ramas** y **Stashes (Estado)**. La extensión aparece en español si tienes VS Code en español.
 
 ## License
 
