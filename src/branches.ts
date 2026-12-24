@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import * as ops from './operations';
+import { BlockedNode, blockedItem } from './blocked';
 import { fileUri } from './fileUri';
 import { fetchWithVsCode, pushWithVsCode } from './vscodeGit';
 
@@ -21,7 +22,7 @@ type Comparison = { repo: string; base: ops.Branch; other: ops.Branch };
 type ComparisonNode = { kind: 'comparison'; comparison: Comparison };
 type ProgressNode = { kind: 'progress'; repo: string; operation: ops.InProgress };
 type CompareGroup = { kind: 'group'; comparison: Comparison; group: 'onlyOther' | 'onlyBase' | 'files' };
-export type Node = RepoNode | BranchNode | FolderNode | IncomingNode | CommitNode | FileNode | ComparisonNode | CompareGroup | ProgressNode;
+export type Node = BlockedNode | RepoNode | BranchNode | FolderNode | IncomingNode | CommitNode | FileNode | ComparisonNode | CompareGroup | ProgressNode;
 
 export class Branches implements vscode.TreeDataProvider<Node>, vscode.Disposable {
   private readonly changed = new vscode.EventEmitter<Node | undefined>();
@@ -30,7 +31,8 @@ export class Branches implements vscode.TreeDataProvider<Node>, vscode.Disposabl
   private operations = Promise.resolve();
   private comparison?: Comparison;
 
-  constructor(private readonly context: vscode.ExtensionContext, private readonly repositories: () => Promise<string[]>) {}
+  constructor(private readonly context: vscode.ExtensionContext, private readonly repositories: () => Promise<string[]>,
+    private readonly blocked: () => BlockedNode[]) {}
 
   setView(view: vscode.TreeView<Node>) { this.view = view; this.showFilter(); }
   dispose() { this.changed.dispose(); }
@@ -55,7 +57,7 @@ export class Branches implements vscode.TreeDataProvider<Node>, vscode.Disposabl
           if (operation) top.push({ kind: 'progress', repo, operation });
         }
         if (comparison) top.push({ kind: 'comparison', comparison });
-        return [...top, ...list];
+        return [...top, ...list, ...this.blocked()];
       }
       if (node.kind === 'comparison') return (['onlyOther', 'onlyBase', 'files'] as const).map(group => ({ kind: 'group', comparison: node.comparison, group }));
       if (node.kind === 'group') return await this.comparisonContent(node);
@@ -131,6 +133,7 @@ export class Branches implements vscode.TreeDataProvider<Node>, vscode.Disposabl
   }
 
   getTreeItem(node: Node): vscode.TreeItem {
+    if (node.kind === 'blocked') return blockedItem(node);
     if (node.kind === 'progress') {
       const label = { merge: t('Merge in progress'), rebase: t('Rebase in progress'), 'cherry-pick': t('Cherry-pick in progress'), revert: t('Revert in progress') }[node.operation];
       const item = new vscode.TreeItem(label, vscode.TreeItemCollapsibleState.None);
@@ -487,7 +490,7 @@ export class Branches implements vscode.TreeDataProvider<Node>, vscode.Disposabl
       if (!remote) return;
       const name = branch.remote ? branch.name.slice(remote.length + 1) : (branch.remoteRef || '').replace(/^refs\/heads\//, '');
       const pages = ops.webPages(await ops.remoteUrl(repo, remote), name, node.kind === 'commit' ? node.commit.hash : '');
-      if (!pages) { void vscode.window.showInformationMessage(t('Only GitHub and GitLab pages can be opened.')); return; }
+      if (!pages) { void vscode.window.showInformationMessage(t('Only GitHub, GitLab and Bitbucket pages can be opened.')); return; }
       await vscode.env.openExternal(vscode.Uri.parse(pages[page], true));
     } catch (error) { void vscode.window.showErrorMessage(t('Could not open the page: {0}', message(error))); }
   }

@@ -42,6 +42,7 @@
   "command.publishBranch": "Publicar la rama…",
   "command.undoCommit": "Deshacer el commit",
   "command.openCommit": "Abrir el commit en la web",
+  "command.trustFolder": "Confiar en esta carpeta…",
   "command.refresh": "Actualizar stashes",
   "command.pending": "Marcar como pendiente",
   "command.prod": "Marcar como en producción",

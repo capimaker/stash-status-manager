@@ -42,6 +42,7 @@
   "command.publishBranch": "Publish Branch…",
   "command.undoCommit": "Undo Commit",
   "command.openCommit": "Open Commit on the Web",
+  "command.trustFolder": "Trust This Folder…",
   "command.refresh": "Refresh Stashes",
   "command.pending": "Mark as Pending",
   "command.prod": "Mark as In Production",

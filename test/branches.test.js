@@ -187,5 +187,8 @@ test('branches are grouped in folders and commits have a web page', () => {
   assert.deepEqual(show(['main', 'feature/a', 'fix/x', 'feature/b/c']), ['main', ['feature/', 'feature', 2], 'fix/x']);
   assert.deepEqual(show(['feature/a', 'feature/b/c'], 'feature/'), ['a', 'b/c']);
   assert.deepEqual(show(['team/web/a', 'team/web/b']), [['team/web/', 'team/web', 2]]);
+  assert.deepEqual(ops.webPages('https://me@bitbucket.org/team/app.git', 'feature/x', 'abc'), {
+    branch: 'https://bitbucket.org/team/app/branch/feature/x', pullRequest: 'https://bitbucket.org/team/app/pull-requests/new?source=feature%2Fx', commit: 'https://bitbucket.org/team/app/commits/abc'
+  });
   assert.equal(ops.webPages('git@github.com:me/app.git', 'main', 'abc').commit, 'https://github.com/me/app/commit/abc');
 });

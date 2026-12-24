@@ -3,6 +3,8 @@
 ## 0.4.2
 
 - Fixed "spawn Unknown system error -86" on Macs with Apple silicon that have an old Intel Git first on the PATH. The extension now uses the same Git as VS Code, and looks for another one if it does not run.
+- A project that Git blocks because the folder belongs to another user, for example after copying it from another computer, is now listed with an explanation and can be trusted from there.
+- Branches, commits and pull requests also open on Bitbucket.
 
 ## 0.4.1
 

@@ -30,6 +30,8 @@ The extension adds no icon to the Activity Bar. It lives inside **Source Control
 
 Every Git repository found inside the folders you have open, plus any other repository VS Code shows in Source Control, for example the one of a file you opened from another project.
 
+If Git blocks a project because its folder belongs to another user, which is common after copying it from another computer or on an external drive, it is listed with a lock. Click it to see why and, if you know where the project comes from, trust that folder.
+
 ## Branches
 
 A second section in Source Control, **Branches**, so you can look at branches and stashes at the same time.
@@ -44,9 +46,9 @@ A second section in Source Control, **Branches**, so you can look at branches an
 - **Merge** another branch into yours, or **rebase** yours onto it. Both ask first, need your changes committed or stashed, and if they stop on conflicts a row at the top lets you continue or cancel.
 - **Delete** removes only your local branch. If it holds commits that are nowhere else you are asked twice, and you can undo from the notification.
 - **Reset** (soft, mixed or hard) asks first and can be undone from the notification. A hard reset stashes your uncommitted changes before moving.
-- On a commit: **undo** it if it is the last one (its changes stay staged), copy its hash, open it on GitHub or GitLab, **revert** it, **cherry-pick** it, reset to it, or start a branch or tag there.
+- On a commit: **undo** it if it is the last one (its changes stay staged), copy its hash, open it on GitHub, GitLab or Bitbucket, **revert** it, **cherry-pick** it, reset to it, or start a branch or tag there.
 - Pull only moves forward, and push is never forced.
-- **Compare** with the upstream or with your current files, and open the branch or a new pull request on GitHub or GitLab.
+- **Compare** with the upstream or with your current files, and open the branch or a new pull request on GitHub, GitLab or Bitbucket.
 
 ## Statuses
 

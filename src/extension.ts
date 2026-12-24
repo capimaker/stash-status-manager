@@ -3,6 +3,7 @@ import * as path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { parseStashes, stateKey, Stash, Status } from './model';
+import { BlockedNode, blockedItem, trustFolder } from './blocked';
 import { detect, Match } from './detection';
 import { gitPath, setGitFinder } from './git';
 import { discoverRepositories } from './discovery';
@@ -46,7 +47,7 @@ type RepoNode = { kind: 'repo'; path: string; stashes: Stash[]; error?: string }
 type StashNode = { kind: 'stash'; repo: string; stash: Stash; duplicate: number };
 type Dropped = { repo: string; hash: string; subject: string; date: number };
 type FileNode = { kind: 'file'; parent: StashNode; file: ops.StashFile };
-type Node = RepoNode | StashNode | FileNode;
+type Node = RepoNode | StashNode | FileNode | BlockedNode;
 
 function sides(repo: string, hash: string, file: ops.StashFile): { before: vscode.Uri; after: vscode.Uri } {
   const added = file.status === 'A' || file.status === 'U';
@@ -145,6 +146,7 @@ class Manager implements vscode.TreeDataProvider<Node>, vscode.FileDecorationPro
     return match;
   }
   getTreeItem(node: Node): vscode.TreeItem {
+    if (node.kind === 'blocked') return blockedItem(node);
     if (node.kind === 'repo') {
       const item = new vscode.TreeItem(path.basename(node.path) || node.path, vscode.TreeItemCollapsibleState.Expanded);
       item.id = 'repo:' + node.path;
@@ -184,7 +186,8 @@ class Manager implements vscode.TreeDataProvider<Node>, vscode.FileDecorationPro
     return item;
   }
   async getChildren(node?: Node): Promise<Node[]> {
-    if (!node) return this.repositories;
+    if (!node) return vscode.workspace.isTrusted ? [...this.repositories, ...blocked] : [];
+    if (node.kind === 'blocked') return [];
     if (node.kind === 'repo') return this.stashesOf(node);
     if (node.kind === 'file') return [];
     try { return (await this.filesOf(node)).map(file => ({ kind: 'file', parent: node, file })); }
@@ -199,7 +202,7 @@ class Manager implements vscode.TreeDataProvider<Node>, vscode.FileDecorationPro
     return nodes;
   }
   getParent(node: Node): Node | undefined {
-    if (node.kind === 'repo') return;
+    if (node.kind === 'repo' || node.kind === 'blocked') return;
     return node.kind === 'file' ? node.parent : this.repositories.find(r => r.path === node.repo);
   }
   /** A filter box at the top of the window; choosing a result selects the stash in the view. */
@@ -433,7 +436,7 @@ class Manager implements vscode.TreeDataProvider<Node>, vscode.FileDecorationPro
       }));
       this.matches = newMatches;
       this.decorationsChanged.fire(undefined);
-      if (this.view) this.view.message = repos.length ? undefined : t('No Git repositories found. Check Git and your open folders.');
+      if (this.view) this.view.message = repos.length || blocked.length ? undefined : t('No Git repositories found. Check Git and your open folders.');
       this.treeChanged.fire(undefined);
     } catch (error) {
       if (this.view) this.view.message = t('Could not look for repositories: {0}', message(error));
@@ -460,10 +463,16 @@ async function saveDocuments(): Promise<boolean> {
 }
 function message(error: unknown): string { return error instanceof Error ? error.message : String(error); }
 
+/** The ones found in the last search that Git refuses to open. */
+let blocked: BlockedNode[] = [];
+
 async function findRepositories(): Promise<string[]> {
   const roots = (vscode.workspace.workspaceFolders || []).filter(folder => folder.uri.scheme === 'file').map(folder => folder.uri.fsPath);
   const maxDepth = Math.min(12, Math.max(0, vscode.workspace.getConfiguration('stashStatus').get<number>('scanDepth', 5)));
-  return discoverRepositories(roots, await knownRepositories(), maxDepth);
+  const refused = new Set<string>();
+  const repos = await discoverRepositories(roots, await knownRepositories(), maxDepth, refused);
+  blocked = [...refused].sort().map(dir => ({ kind: 'blocked', path: dir }));
+  return repos;
 }
 
 export function activate(context: vscode.ExtensionContext) {
@@ -473,12 +482,15 @@ export function activate(context: vscode.ExtensionContext) {
   const view = vscode.window.createTreeView('stashStatus.view', { treeDataProvider: manager, showCollapseAll: true });
   manager.setView(view);
   manager.startTimer();
-  const branches = new Branches(context, findRepositories);
+  const branches = new Branches(context, findRepositories, () => blocked);
   const branchView = vscode.window.createTreeView('stashStatus.branches', { treeDataProvider: branches, showCollapseAll: true });
   branches.setView(branchView);
   manager.onGitChange = () => { if (branchView.visible) branches.refresh(); };
   // The stash view watches Git, also when it is collapsed and only the branches are shown.
   context.subscriptions.push(branches, branchView,
+    vscode.commands.registerCommand('stashStatus.trustFolder', async (node?: BlockedNode) => {
+      if (await trustFolder(node)) { branches.refresh(); await manager.refresh(); }
+    }),
     vscode.commands.registerCommand('stashStatus.branchFilter', () => branches.chooseFilter()),
     vscode.commands.registerCommand('stashStatus.fetch', () => branches.fetch()),
     vscode.commands.registerCommand('stashStatus.refreshBranches', () => branches.refresh()),

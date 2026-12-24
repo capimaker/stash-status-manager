@@ -390,11 +390,12 @@ export async function workingChanges(repo: string, ref: string): Promise<StashFi
 
 /** The web pages of a branch and of one of its commits, for the services whose addresses are known. */
 export function webPages(url: string, branch: string, commit = ''): { branch: string; pullRequest: string; commit: string } | undefined {
-  const found = /^(?:git@|ssh:\/\/git@|https?:\/\/(?:[^@/]+@)?)(github\.com|gitlab\.com)[:/](.+?)(?:\.git)?\/?$/.exec(url);
+  const found = /^(?:git@|ssh:\/\/git@|https?:\/\/(?:[^@/]+@)?)(github\.com|gitlab\.com|bitbucket\.org)[:/](.+?)(?:\.git)?\/?$/.exec(url);
   if (!found) return;
   const [, host, slug] = found;
   const name = branch.split('/').map(encodeURIComponent).join('/');
   const base = `https://${host}/${slug}`;
+  if (host === 'bitbucket.org') return { branch: `${base}/branch/${name}`, pullRequest: `${base}/pull-requests/new?source=${encodeURIComponent(branch)}`, commit: `${base}/commits/${commit}` };
   return host === 'github.com'
     ? { branch: `${base}/tree/${name}`, pullRequest: `${base}/compare/${name}?expand=1`, commit: `${base}/commit/${commit}` }
     : { branch: `${base}/-/tree/${name}`, pullRequest: `${base}/-/merge_requests/new?merge_request%5Bsource_branch%5D=${encodeURIComponent(branch)}`, commit: `${base}/-/commit/${commit}` };
@@ -473,3 +474,6 @@ export function groupByFolder<T>(items: T[], name: (item: T) => string, prefix =
   }
   return result;
 }
+
+/** Tells Git to open a folder that belongs to another user. Applies to this user on this computer. */
+export async function trustDirectory(dir: string): Promise<void> { await write(os.homedir(), ['config', '--global', '--add', 'safe.directory', dir]); }

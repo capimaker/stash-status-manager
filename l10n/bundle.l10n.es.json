@@ -80,7 +80,6 @@
   "Publish": "Publicar",
   "Your files are the same as in \"{0}\".": "Tus archivos son iguales que en «{0}».",
   "Files that differ from \"{0}\"": "Archivos distintos de «{0}»",
-  "Only GitHub and GitLab pages can be opened.": "Solo se pueden abrir páginas de GitHub y GitLab.",
   "Could not open the page: {0}": "No se pudo abrir la página: {0}",
   "New tag on \"{0}\"": "Nueva etiqueta en «{0}»",
   "The tag stays on this computer until you push it.": "La etiqueta se queda en este equipo hasta que la subas.",
@@ -228,5 +227,12 @@
   "Commit undone. Its changes are staged.": "Commit deshecho. Sus cambios están preparados (staged).",
   "Restore commit": "Recuperar commit",
   "Could not restore the commit": "No se pudo recuperar el commit",
-  "No Git that works on this computer was found. Install Git, or set \"git.path\" in the settings. ({0})": "No se encontró ningún Git que funcione en este equipo. Instala Git o indica «git.path» en los ajustes. ({0})"
+  "No Git that works on this computer was found. Install Git, or set \"git.path\" in the settings. ({0})": "No se encontró ningún Git que funcione en este equipo. Instala Git o indica «git.path» en los ajustes. ({0})",
+  "Only GitHub, GitLab and Bitbucket pages can be opened.": "Solo se pueden abrir páginas de GitHub, GitLab y Bitbucket.",
+  "blocked by Git · click to review": "bloqueado por Git · pulsa para revisarlo",
+  "Git does not open this project because the folder belongs to another user.": "Git no abre este proyecto porque la carpeta es de otro usuario.",
+  "Trust This Folder": "Confiar en esta carpeta",
+  "Trust \"{0}\"?": "¿Confiar en «{0}»?",
+  "Could not trust the folder: {0}": "No se pudo confiar en la carpeta: {0}",
+  "Git does not open it because the folder belongs to another user. This is common after copying a project from another computer or on an external drive.\n\nA project can make Git run programs, so trust it only if you know where it comes from. The change applies to every program that uses Git with your user, only for this folder:\n{0}": "Git no lo abre porque la carpeta es de otro usuario. Es habitual al copiar un proyecto desde otro equipo o en un disco externo.\n\nUn proyecto puede hacer que Git ejecute programas, así que confía solo si sabes de dónde viene. El cambio vale para todos los programas que usen Git con tu usuario, solo en esta carpeta:\n{0}"
 }
