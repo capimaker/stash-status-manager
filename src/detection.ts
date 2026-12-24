@@ -3,6 +3,7 @@ import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { promisify } from 'util';
+import { gitPath } from './git';
 import { t } from './l10n';
 import { Stash } from './model';
 
@@ -13,7 +14,7 @@ export type Match = { status: Target; ref: string; upstream?: string };
 type Tree = Map<string, string>;
 
 async function git(repo: string, args: string[]): Promise<string> {
-  return (await exec('git', args, { cwd: repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 30000, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })).stdout;
+  return (await exec(await gitPath(), args, { cwd: repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 30000, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })).stdout;
 }
 
 function parseTree(raw: string): Tree {
@@ -49,7 +50,7 @@ async function defaultProduction(repo: string): Promise<string> {
 const merged = new Map<string, boolean>();
 
 async function blob(repo: string, oid: string): Promise<Buffer> {
-  return (await exec('git', ['cat-file', 'blob', oid], { cwd: repo, encoding: 'buffer', maxBuffer: 16 * 1024 * 1024, timeout: 30000, windowsHide: true })).stdout;
+  return (await exec(await gitPath(), ['cat-file', 'blob', oid], { cwd: repo, encoding: 'buffer', maxBuffer: 16 * 1024 * 1024, timeout: 30000, windowsHide: true })).stdout;
 }
 
 /**
@@ -73,7 +74,7 @@ async function includes(repo: string, base: string | undefined, stashed: string 
     await fs.writeFile(ancestor, await blob(repo, b[2]));
     await fs.writeFile(theirs, await blob(repo, s[2]));
     // A conflict or a binary file makes Git exit with an error, which counts as not included.
-    const output = (await exec('git', ['merge-file', '-p', '--quiet', ours, ancestor, theirs], { cwd: dir, encoding: 'buffer', maxBuffer: 16 * 1024 * 1024, timeout: 30000, windowsHide: true })).stdout;
+    const output = (await exec(await gitPath(), ['merge-file', '-p', '--quiet', ours, ancestor, theirs], { cwd: dir, encoding: 'buffer', maxBuffer: 16 * 1024 * 1024, timeout: 30000, windowsHide: true })).stdout;
     result = output.equals(current);
   } catch { /* not included */ } finally { await fs.rm(dir, { recursive: true, force: true }); }
   merged.set(key, result);

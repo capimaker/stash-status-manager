@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2
+
+- Fixed "spawn Unknown system error -86" on Macs with Apple silicon that have an old Intel Git first on the PATH. The extension now uses the same Git as VS Code, and looks for another one if it does not run.
+
 ## 0.4.1
 
 - Shorter right-click menu on branches, grouped into Sync, Merge, Rebase and Reset, Compare and More.

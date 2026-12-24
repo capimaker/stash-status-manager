@@ -8,6 +8,7 @@ type Repository = {
   push(remote: string, refspec: string, setUpstream: boolean): Promise<void>;
 };
 type GitApi = {
+  git: { path: string };
   repositories: Repository[];
   onDidOpenRepository: vscode.Event<Repository>;
   onDidCloseRepository: vscode.Event<Repository>;
@@ -22,6 +23,9 @@ async function api(): Promise<GitApi | undefined> {
     return git?.enabled ? git.getAPI(1) : undefined;
   } catch { return undefined; }
 }
+
+/** The Git that VS Code found or that the user set in "git.path". */
+export async function vsCodeGitPath(): Promise<string | undefined> { return (await api())?.git.path; }
 
 export async function knownRepositories(): Promise<string[]> {
   return (await api())?.repositories.filter(r => r.rootUri.scheme === 'file').map(r => r.rootUri.fsPath) || [];

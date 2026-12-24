@@ -2,6 +2,7 @@ import { execFile } from 'child_process';
 import { existsSync, promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { gitPath } from './git';
 import { t } from './l10n';
 import { Stash } from './model';
 
@@ -15,11 +16,12 @@ class GitError extends Error {
 
 type Extra = { input?: string | Buffer; env?: Record<string, string> };
 
-function run(repo: string, args: string[], timeout: number, extra: Extra = {}): Promise<Buffer> {
+async function run(repo: string, args: string[], timeout: number, extra: Extra = {}): Promise<Buffer> {
+  const git = await gitPath();
   return new Promise((resolve, reject) => {
     // Error messages are matched below, so Git must answer in English.
     const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'en_US.UTF-8', LANG: 'en_US.UTF-8', LANGUAGE: 'en', ...extra.env };
-    const child = execFile('git', args, { cwd: repo, encoding: 'buffer', maxBuffer: 64 * 1024 * 1024, timeout, windowsHide: true, env }, (error, stdout, stderr) => {
+    const child = execFile(git, args, { cwd: repo, encoding: 'buffer', maxBuffer: 64 * 1024 * 1024, timeout, windowsHide: true, env }, (error, stdout, stderr) => {
       if (!error) { resolve(stdout); return; }
       const err = stderr.toString('utf8').trim();
       reject(new GitError(err || error.message, `${stdout.toString('utf8')}\n${err}`));

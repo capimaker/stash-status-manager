@@ -4,8 +4,9 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { parseStashes, stateKey, Stash, Status } from './model';
 import { detect, Match } from './detection';
+import { gitPath, setGitFinder } from './git';
 import { discoverRepositories } from './discovery';
-import { knownRepositories, onRepositoriesChanged } from './vscodeGit';
+import { knownRepositories, onRepositoriesChanged, vsCodeGitPath } from './vscodeGit';
 import * as ops from './operations';
 import { fileScheme, fileUri } from './fileUri';
 import { Branches, Node as BranchItem, branchColors } from './branches';
@@ -37,7 +38,7 @@ const fileInfo: Record<ops.StashFile['status'], { text: string; color: string }>
 };
 
 async function git(repo: string, args: string[]): Promise<string> {
-  const { stdout } = await exec('git', args, { cwd: repo, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout: 30000, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+  const { stdout } = await exec(await gitPath(), args, { cwd: repo, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout: 30000, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
   return stdout;
 }
 
@@ -467,6 +468,7 @@ async function findRepositories(): Promise<string[]> {
 
 export function activate(context: vscode.ExtensionContext) {
   setTranslator(t);
+  setGitFinder(vsCodeGitPath);
   const manager = new Manager(context);
   const view = vscode.window.createTreeView('stashStatus.view', { treeDataProvider: manager, showCollapseAll: true });
   manager.setView(view);

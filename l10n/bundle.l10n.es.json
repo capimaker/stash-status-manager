@@ -227,5 +227,6 @@
   "Undo commit": "Deshacer commit",
   "Commit undone. Its changes are staged.": "Commit deshecho. Sus cambios están preparados (staged).",
   "Restore commit": "Recuperar commit",
-  "Could not restore the commit": "No se pudo recuperar el commit"
+  "Could not restore the commit": "No se pudo recuperar el commit",
+  "No Git that works on this computer was found. Install Git, or set \"git.path\" in the settings. ({0})": "No se encontró ningún Git que funcione en este equipo. Instala Git o indica «git.path» en los ajustes. ({0})"
 }

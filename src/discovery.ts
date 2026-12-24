@@ -2,6 +2,7 @@ import { execFile } from 'child_process';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import { promisify } from 'util';
+import { gitPath } from './git';
 
 const exec = promisify(execFile);
 const skipped = new Set(['.git', 'node_modules', '.svn', '.hg', 'vendor', 'dist', 'build', 'out', '.venv', 'venv']);
@@ -13,11 +14,11 @@ const skipped = new Set(['.git', 'node_modules', '.svn', '.hg', 'vendor', 'dist'
 export async function discoverRepositories(roots: string[], known: string[], maxDepth: number): Promise<string[]> {
   if (!roots.length && !known.length) return [];
   // Distinguish an unavailable Git executable from a folder that is not a repository.
-  await exec('git', ['--version'], { timeout: 10000, windowsHide: true });
+  const git = await gitPath();
   const found = new Set<string>();
   async function addRepo(dir: string) {
     try {
-      const { stdout } = await exec('git', ['rev-parse', '--show-toplevel'], { cwd: dir, encoding: 'utf8', timeout: 30000, windowsHide: true });
+      const { stdout } = await exec(git, ['rev-parse', '--show-toplevel'], { cwd: dir, encoding: 'utf8', timeout: 30000, windowsHide: true });
       found.add(path.resolve(stdout.trim()));
     } catch { /* not a repository */ }
   }

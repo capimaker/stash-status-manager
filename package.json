@@ -2,7 +2,7 @@
   "name": "stash-status-manager",
   "displayName": "Stash Status Manager",
   "description": "Manage your Git stashes and organize them with statuses and colors. English and Spanish.",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "publisher": "capimaker",
   "author": "Carlos Ramos",
   "license": "MIT",

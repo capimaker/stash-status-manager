@@ -97,7 +97,7 @@ To use other branches, search for `Stash Status` in Settings:
 ## Requirements
 
 - VS Code 1.85 or later.
-- Git 2.26 or later, available on your PATH.
+- Git 2.26 or later. The extension uses the same Git as VS Code, including the one set in `git.path`.
 - A trusted workspace.
 
 ## Good to know
